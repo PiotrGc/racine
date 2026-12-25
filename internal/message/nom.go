@@ -152,8 +152,8 @@ func lireNom(paquet []byte, debut int) (Nom, int, error) {
 			if fin > len(paquet) {
 				return "", 0, errTronque
 			}
-			// Il doit toujours rester un octet pour le zéro final.
-			if taille+1+longueur > maxNom || longueur != 0 && taille+1+longueur == maxNom {
+			// Le zéro final passe aussi par ici : une étiquette qui remplit les 255 octets est refusée au tour suivant.
+			if taille+1+longueur > maxNom {
 				return "", 0, errNom
 			}
 			taille += copy(nom[taille:], paquet[position:fin])

@@ -1,0 +1,47 @@
+# Intégration continue de Racine, à chaque push et pull request : format, go vet, tests avec -race, Semgrep, Gitleaks.
+# Les actions sont épinglées par leur SHA (une étiquette peut être déplacée, un SHA non), avec leur version en
+# commentaire. Mêmes versions que dans sonde.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+# Par défaut, chaque job ne peut que LIRE le dépôt.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # le jeton n'a pas à rester dans .git/config après le clone
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod # la version de Go vient de go.mod : une seule source de vérité
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+
+  securite:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # tout l'historique : un secret retiré dans un commit suivant reste visible
+      - name: Semgrep
+        run: >-
+          docker run --rm -v "$PWD:/src:ro"
+          semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+          semgrep scan --config p/default --metrics=off --error /src
+      - name: Gitleaks
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          git /repo --no-banner --redact
