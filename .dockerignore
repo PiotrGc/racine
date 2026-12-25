@@ -1,0 +1,12 @@
+# Ce que « docker build » n'envoie pas au moteur : rien de tout ça ne sert à compiler. La liste de blocage a sa propre
+# licence et le journal est privé : ils n'entrent jamais dans une image.
+.git
+.github
+/racine
+listes
+exemples
+scripts
+*.log
+*.log.*
+Dockerfile
+.dockerignore

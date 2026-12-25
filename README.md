@@ -1,6 +1,8 @@
 # racine
 
-Un résolveur DNS filtrant en Go, écrit à la main (bibliothèque standard seulement, aucun paquet DNS) pour comprendre ce qui se passe entre un nom et une adresse. En cours : une branche par version.
+[![ci](https://github.com/PiotrGc/racine/actions/workflows/ci.yml/badge.svg)](https://github.com/PiotrGc/racine/actions/workflows/ci.yml)
+
+Un résolveur DNS filtrant en Go, écrit à la main (bibliothèque standard seulement, aucun paquet DNS) pour comprendre ce qui se passe entre un nom et une adresse. Il trouve les adresses lui-même en partant des serveurs racine, garde les réponses en cache et bloque les domaines publicitaires et malveillants.
 
 ```sh
 bash scripts/go.sh go build -o racine .            # Go tourne dans une image épinglée, rien à installer
@@ -44,6 +46,16 @@ wikipedia.org.           198.35.27.27    www.wikipedia.org. A → CNAME dyna.wik
 {"ts":"2026-12-25T12:00:00.123Z","client":"127.0.0.1","nom":"example.org.","type":"A","code":"NOERROR","resultat":"resolue","duree_ms":31.2,"reponses":2}
 ```
 
+## Docker
+
+L'image `ghcr.io/piotrgc/racine` ne contient que le binaire (moins de 15 Mo), sans droits (`65534:65534`) :
+
+```sh
+docker run --rm ghcr.io/piotrgc/racine:v0.7.0 -trace example.org
+```
+
+Dans un conteneur, racine écoute sur l'IP privée du conteneur (`-reseau-prive`), jamais sur `0.0.0.0` : il lui faut une IP fixe dans le réseau du compose, et un port publié sur `127.0.0.1` seulement. Le système de fichiers peut être en lecture seule, sauf le dossier du journal.
+
 ## Les défenses
 
 - **Fausses réponses** (RFC 5452) : un port source et un identifiant imprévisibles par requête, la question comparée, et un paquet qui ne correspond pas est ignoré sans arrêter l'attente.
@@ -61,4 +73,6 @@ Pas de DNSSEC : une réponse n'est pas vérifiée par signature. Les serveurs so
 
 racine n'écoute que sur la machine elle-même, ou sur une IP privée avec `-reseau-prive` : un résolveur ouvert à Internet sert à attaquer d'autres gens.
 
-Contrôles : `bash scripts/verifier.sh` (format, go vet, tests `-race`, Semgrep, Gitleaks) et `bash scripts/go.sh bash scripts/mutations.sh`.
+## Contrôles
+
+`bash scripts/verifier.sh` (format, go vet, tests `-race`, Semgrep, Gitleaks) ; `bash scripts/go.sh bash scripts/mutations.sh` (tests de mutation) ; `bash scripts/test-liste.sh` ; `bash scripts/test-image.sh`. Les tests n'utilisent pas Internet : de faux serveurs DNS locaux jouent la racine et les autres.
