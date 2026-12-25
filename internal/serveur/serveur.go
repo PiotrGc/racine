@@ -179,7 +179,10 @@ func illisible(paquet []byte) []byte {
 // traiter vérifie la question, la fait résoudre et prépare la réponse complète.
 func (s *Serveur) traiter(ctx context.Context, client netip.Addr, q *message.Message) *message.Message {
 	r := &message.Message{ID: q.ID, Reponse: true, Operation: q.Operation, Recursion: q.Recursion, RecursionOK: true,
-		SansVerif: q.SansVerif, Questions: q.Questions}
+		SansVerif: q.SansVerif}
+	if len(q.Questions) == 1 { // sinon rien n'est recopié : mille questions feraient une réponse géante
+		r.Questions = q.Questions
+	}
 	if _, ok := q.EDNS(); ok {
 		r.AjouterEDNS()
 	}

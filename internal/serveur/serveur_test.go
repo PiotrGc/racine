@@ -128,6 +128,13 @@ func TestPaquetsEtranges(t *testing.T) {
 	if r := envoyer(t, adresse, encoder(&message.Message{ID: 7})); r == nil || r.Code != message.CodeFormat {
 		t.Errorf("aucune question : %v", r)
 	}
+	beaucoup := &message.Message{ID: 7}
+	for range 500 {
+		beaucoup.Questions = append(beaucoup.Questions, question[0])
+	}
+	if r := envoyer(t, adresse, encoder(beaucoup)); r == nil || r.Code != message.CodeFormat || len(r.Questions) != 0 {
+		t.Errorf("500 questions : %v", r)
+	}
 	if r := envoyer(t, adresse, encoder(&message.Message{ID: 7, Operation: 5, Questions: question})); r == nil || r.Code != message.CodePasPrevu {
 		t.Errorf("mise à jour (opération 5) : %v", r)
 	}

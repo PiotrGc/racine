@@ -11,6 +11,17 @@ dig @127.0.0.1 -p 5300 example.org
 
 Les réponses sont gardées en mémoire le temps de leur durée de vie (`-cache 32`, en Mo), y compris « ce nom n'existe pas ». Les demandes identiques arrivées en même temps ne font partir qu'une requête.
 
+## Bloquer
+
+```sh
+bash scripts/mettre-a-jour-liste.sh                # télécharge les listes de hagezi dans listes/ (jamais dans le dépôt)
+./racine -ecouter 127.0.0.1:5300 -amont 1.1.1.1:53 -bloquer listes/refuses.txt -autoriser listes/exceptions.txt
+```
+
+Un domaine de la liste et tous ses sous-domaines répondent « n'existe pas », comme un nom dont le CNAME mène à un domaine bloqué. Le fichier d'exceptions, facultatif, passe avant. Les fichiers sont relus dès qu'ils changent ; une liste vide, énorme ou abîmée est refusée et l'ancienne reste. Chaque domaine ne prend que 8 octets en mémoire.
+
+## Limites
+
 racine n'écoute que sur la machine elle-même, ou sur une IP privée avec `-reseau-prive` : un résolveur ouvert à Internet sert à attaquer d'autres gens.
 
 Contrôles : `bash scripts/verifier.sh` (format, go vet, tests `-race`, Semgrep, Gitleaks) et `bash scripts/go.sh bash scripts/mutations.sh`.

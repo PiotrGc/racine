@@ -1,5 +1,5 @@
-// Ce que racine fait d'une question, une fois reçue par internal/serveur : les noms réservés d'abord, puis le cache,
-// puis la réponse d'un autre serveur.
+// Ce que racine fait d'une question, une fois reçue par internal/serveur : les noms réservés d'abord, puis la liste de
+// blocage, puis le cache, puis la réponse d'un autre serveur.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/PiotrGc/racine/internal/blocage"
 	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/echange"
 	"github.com/PiotrGc/racine/internal/message"
@@ -20,6 +21,7 @@ type amont func(ctx context.Context, q message.Question) (*message.Message, erro
 type service struct {
 	amont amont
 	cache *cache.Cache
+	liste *blocage.Liste // nil : rien n'est bloqué
 	// sansReserves envoie aussi les noms réservés à l'amont. Pour les tests seulement, qui utilisent « .test ».
 	sansReserves bool
 }
@@ -31,11 +33,38 @@ func (s *service) repondre(ctx context.Context, _ netip.Addr, q message.Question
 			return r
 		}
 	}
+	if s.liste != nil && s.liste.Bloque(q.Nom) {
+		return refus()
+	}
 	r, _, err := s.cache.Obtenir(ctx, q, cache.Chercher(s.amont))
 	if err != nil {
 		return &message.Message{Code: message.CodeEchec}
 	}
+	if s.detourne(q, r) {
+		return refus()
+	}
 	return r
+}
+
+// refus est la réponse à un domaine bloqué : « ce nom n'existe pas ». Le navigateur n'essaie même pas de se connecter.
+func refus() *message.Message { return &message.Message{Code: message.CodeInconnu} }
+
+// detourne dit si la réponse mène, par un CNAME, vers un domaine bloqué : stats.example.org qui n'est qu'un autre nom de
+// traceur.test. C'est l'astuce habituelle pour échapper aux filtres. Une exception sur le nom demandé passe avant. Le
+// contrôle a lieu après le cache : une liste rechargée s'applique tout de suite.
+func (s *service) detourne(q message.Question, r *message.Message) bool {
+	if s.liste == nil || s.liste.Autorise(q.Nom) {
+		return false
+	}
+	for _, e := range r.Reponses {
+		if e.Type != message.TypeCNAME {
+			continue
+		}
+		if cible, ok := e.Cible(); ok && s.liste.Bloque(cible) {
+			return true
+		}
+	}
+	return false
 }
 
 // transmettre rend un amont qui pose chaque question à un résolveur choisi, avec trois essais : un paquet UDP peut se

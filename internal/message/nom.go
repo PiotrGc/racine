@@ -15,6 +15,7 @@ import (
 const (
 	maxNom       = 255
 	maxEtiquette = 63
+	maxSauts     = 127 // un nom de 255 octets n'a jamais plus d'étiquettes que ça
 )
 
 // Nom est un nom de domaine dans la forme du paquet, sans compression, zéro final compris. Toujours valide quand il
@@ -135,12 +136,14 @@ func (n Nom) Dans(zone Nom) bool {
 //
 // Un paquet piégé peut contenir un pointeur qui vise lui-même, ou deux qui se visent l'un l'autre : la lecture
 // tournerait sans fin. Ici, chaque saut doit viser AVANT le morceau en cours. Les positions ne font que descendre, donc
-// la boucle finit toujours, sans compteur.
+// la boucle finit toujours. maxSauts évite en plus qu'un gros paquet fait de milliers de pointeurs à la chaîne, relue
+// pour chaque nom, ne coûte beaucoup de calcul.
 func lireNom(paquet []byte, debut int) (Nom, int, error) {
 	var nom [maxNom]byte
 	taille := 0
 	position, suite := debut, -1 // suite : où reprendre dans le paquet, fixée au premier saut
 	limite := debut              // un pointeur doit viser strictement avant
+	sauts := 0
 	for {
 		if position >= len(paquet) {
 			return "", 0, errTronque
@@ -171,6 +174,9 @@ func lireNom(paquet []byte, debut int) (Nom, int, error) {
 			cible := (longueur&0x3F)<<8 | int(paquet[position+1])
 			if suite < 0 {
 				suite = position + 2
+			}
+			if sauts++; sauts > maxSauts {
+				return "", 0, errPointeur
 			}
 			if cible >= limite {
 				return "", 0, errPointeur

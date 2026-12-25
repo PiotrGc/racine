@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/PiotrGc/racine/internal/blocage"
 	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/fauxdns"
 	"github.com/PiotrGc/racine/internal/message"
@@ -80,6 +83,38 @@ func TestDeuxiemeDemande(t *testing.T) {
 	}
 	if sortis != 1 {
 		t.Errorf("%d questions sorties, attendu 1", sortis)
+	}
+}
+
+func TestBlocage(t *testing.T) {
+	dossier := t.TempDir()
+	refuses, exceptions := filepath.Join(dossier, "refuses"), filepath.Join(dossier, "exceptions")
+	for chemin, texte := range map[string]string{refuses: "pub.test\n", exceptions: "permis.example.org\n"} {
+		if err := os.WriteFile(chemin, []byte(texte), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	liste, err := blocage.Charger(refuses, exceptions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sortis []string
+	s := &service{sansReserves: true, liste: liste, cache: cache.Nouveau(1<<20, time.Now), amont: func(_ context.Context, q message.Question) (*message.Message, error) {
+		sortis = append(sortis, q.Nom.String())
+		return &message.Message{Reponses: []message.Enregistrement{ // chaque nom est un autre nom de cdn.pub.test
+			{Nom: q.Nom, Type: message.TypeCNAME, Classe: 1, TTL: 60, Donnees: []byte(fauxdns.Nom("cdn.pub.test"))},
+			fauxdns.Ligne("cdn.pub.test", message.TypeA, 60, "192.0.2.1")}}, nil
+	}}
+	if r := demander(t, s, "a.pub.test", message.TypeA); r.Code != message.CodeInconnu || len(sortis) != 0 {
+		t.Errorf("domaine bloqué : %v, sortis %q", r, sortis)
+	}
+	for range 2 { // la seconde fois vient du cache : toujours bloquée
+		if r := demander(t, s, "stats.example.org", message.TypeA); r.Code != message.CodeInconnu || len(r.Reponses) != 0 {
+			t.Errorf("CNAME vers un domaine bloqué : %v", r)
+		}
+	}
+	if r := demander(t, s, "permis.example.org", message.TypeA); len(r.Reponses) != 2 {
+		t.Errorf("exception : %v", r)
 	}
 }
 

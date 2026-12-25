@@ -280,6 +280,9 @@ func (m *Message) Ecrire() ([]byte, error) {
 		paquet = ecrireNom(paquet, q.Nom, dejaEcrits)
 		paquet = binary.BigEndian.AppendUint16(paquet, uint16(q.Type))
 		paquet = binary.BigEndian.AppendUint16(paquet, q.Classe)
+		if len(paquet) > 65535 {
+			return nil, errTaille
+		}
 	}
 	for _, section := range [][]Enregistrement{m.Reponses, m.Autorites, m.Additionnels} {
 		for _, e := range section {

@@ -13,18 +13,20 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/PiotrGc/racine/internal/blocage"
 	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/message"
 	"github.com/PiotrGc/racine/internal/serveur"
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.2.0"
+const version = "0.3.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
 	version, reseauPrive bool
 	lire, ecouter, amont string
+	bloquer, autoriser   string
 	cacheMo              int
 }
 
@@ -36,6 +38,8 @@ func main() {
 	flag.BoolVar(&o.reseauPrive, "reseau-prive", false, "accepte d'écouter sur une IP privée, pour un conteneur (jamais partout)")
 	flag.StringVar(&o.amont, "amont", "", "`adresse` du résolveur à qui transmettre les questions (1.1.1.1:53)")
 	flag.IntVar(&o.cacheMo, "cache", 32, "taille du cache, en `Mo`")
+	flag.StringVar(&o.bloquer, "bloquer", "", "`fichier` des domaines refusés, un par ligne ; rechargé dès qu'il change")
+	flag.StringVar(&o.autoriser, "autoriser", "", "`fichier` des exceptions, prioritaires sur -bloquer")
 	flag.Parse()
 	switch {
 	case flag.NArg() > 0:
@@ -71,11 +75,21 @@ func servir(ctx context.Context, o options) (int, error) {
 		return 2, fmt.Errorf("-cache %d : attendu de 1 à 4096 Mo", o.cacheMo)
 	}
 	s := &service{amont: transmettre(resolveur), cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
+	switch {
+	case o.bloquer != "":
+		if s.liste, err = blocage.Charger(o.bloquer, o.autoriser); err != nil {
+			return 1, err
+		}
+		noter(fmt.Sprintf("%d domaines bloqués", s.liste.Taille()))
+		go s.liste.Surveiller(ctx, 10*time.Second, noter)
+	case o.autoriser != "":
+		return 2, errors.New("-autoriser ne sert qu'avec -bloquer")
+	}
 	srv, err := serveur.Ouvrir(o.ecouter, s.repondre)
 	if err != nil {
 		return 1, err
 	}
-	fmt.Fprintf(os.Stderr, "racine %s : écoute sur %s, transmet à %s\n", version, srv.Adresse(), resolveur)
+	noter(fmt.Sprintf("version %s, écoute sur %s, transmet à %s", version, srv.Adresse(), resolveur))
 	return 1, srv.Servir(ctx)
 }
 
@@ -98,6 +112,9 @@ func lireFichier(sortie io.Writer, chemin string) error {
 	fmt.Fprint(sortie, m)
 	return nil
 }
+
+// noter écrit une ligne sur la vie de racine (démarrage, liste rechargée). Jamais un nom demandé.
+func noter(phrase string) { fmt.Fprintln(os.Stderr, "racine :", phrase) }
 
 // quitter écrit l'erreur et arrête racine avec ce code (2 : mauvaises options, 1 : le reste).
 func quitter(code int, err error) {

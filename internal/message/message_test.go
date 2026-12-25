@@ -106,6 +106,19 @@ func TestNomsPieges(t *testing.T) {
 	}
 }
 
+// TestChaineDePointeurs : 127 sauts passent, 128 non. Chaque pointeur vise le précédent, et le premier la racine.
+func TestChaineDePointeurs(t *testing.T) {
+	for sauts, attendu := range map[int]error{127: nil, 128: errPointeur} {
+		paquet := []byte{0}
+		for i := range sauts {
+			paquet = binary.BigEndian.AppendUint16(paquet, 0xC000|uint16(max(0, 2*i-1)))
+		}
+		if _, _, err := lireNom(paquet, len(paquet)-2); !errors.Is(err, attendu) {
+			t.Errorf("%d sauts : %v, attendu %v", sauts, err, attendu)
+		}
+	}
+}
+
 func TestDonneesInvalides(t *testing.T) {
 	for _, cas := range []struct {
 		quoi    string

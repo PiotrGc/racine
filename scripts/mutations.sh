@@ -90,6 +90,31 @@ muter "panne pas gardée" $F 'c.garder(k, &message.Message{Code: message.CodeEch
 muter "minimum du SOA ignoré" $F 'min(minimum, e.TTL)' 'min(minimum*0+e.TTL, e.TTL)' $M
 muter "majuscules : autre entrée" $F 'k := cle{q.Nom.Cle(), q.Type}' 'k := cle{q.Nom, q.Type}' $M
 
+# ---------- V0.3 : le blocage ----------
+partie=V0.3
+M=./internal/message/
+F=internal/message/nom.go
+muter "chaîne de pointeurs sans limite" $F 'sauts > maxSauts {' 'false {' $M
+M=./internal/blocage/
+F=internal/blocage/blocage.go
+muter "sous-domaines pas bloqués" $F 'n != message.Racine; n = n.Parent()' 'n != message.Racine; n = message.Racine' $M
+muter "exceptions ignorées" $F 'return dedans(c.refuses, n) && !dedans(c.exceptions, n)' 'return dedans(c.refuses, n)' $M
+muter "liste vide acceptée" $F 'if len(refuses.empreintes) == 0 {' 'if false {' $M
+muter "liste abîmée acceptée" $F 'case invalides*100 > lignes:' 'case false:' $M
+muter "liste énorme acceptée" $F 'case limite.N <= 0 ||' 'case' $M
+muter "com accepté" $F 'n.Etiquettes() < 2' 'n.Etiquettes() < 1' $M
+muter "majuscules de la liste gardées" $F 'string(n.Cle())))' 'string(n)))' $M
+muter "tableau pas trié" $F 'slices.Sort(e.empreintes)' '_ = slices.Sort[[]uint64]' $M
+muter "rechargement oublié" $F 'if err := l.Recharger(); err != nil {' 'if err := error(nil); err != nil {' $M
+muter "fichier relu sans changement" $F 'if etat == vu {' 'if etat == vu && false {' $M
+M=./internal/serveur/
+muter "toutes les questions recopiées" internal/serveur/serveur.go 'if len(q.Questions) == 1 { //' 'if true { //' $M
+M=.
+F=service.go
+muter "CNAME vers un domaine bloqué accepté" $F 'if s.detourne(q, r) {' 'if false {' $M
+muter "exception ignorée pour un CNAME" $F 'if s.liste == nil || s.liste.Autorise(q.Nom) {' 'if s.liste == nil {' $M
+muter "domaine bloqué demandé dehors" $F 'if s.liste != nil && s.liste.Bloque(q.Nom) {' 'if false {' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')
