@@ -115,6 +115,20 @@ muter "CNAME vers un domaine bloqué accepté" $F 'if s.detourne(q, r) {' 'if fa
 muter "exception ignorée pour un CNAME" $F 'if s.liste == nil || s.liste.Autorise(q.Nom) {' 'if s.liste == nil {' $M
 muter "domaine bloqué demandé dehors" $F 'if s.liste != nil && s.liste.Bloque(q.Nom) {' 'if false {' $M
 
+# ---------- V0.4 : depuis la racine ----------
+partie=V0.4
+M=./internal/resolution/
+F=internal/resolution/resolution.go
+muter "réponse sans autorité crue" $F 'case m.Autorite && voulus != nil:' 'case voulus != nil:' $M
+muter "délégation vers la même zone suivie" $F '|| e.Nom.Egal(z.nom) ||' '|| false ||' $M
+muter "délégation vers une autre branche suivie" $F '!q.Nom.Dans(e.Nom) {' 'false {' $M
+muter "CNAME pas suivi" $F 'if len(r.Reponses) == 0 || r.Reponses[0].Type == q.Type {' 'if true {' $M
+muter "délégations pas retenues" $F 'r.zones[z.nom] = z' '_ = z' $M
+muter "serveur sans adresse ignoré" $F 'sous.sans = append(sous.sans, serveur)' '_ = serveur' $M
+muter "serveur suivant pas essayé" $F 'err == nil || ctx.Err() != nil {' 'true {' $M
+muter "REFUSED pris pour une réponse" $F 'if m.Code != message.CodeOK && m.Code != message.CodeInconnu {' 'if false {' $M
+muter "SOA oublié" $F 'negative.Autorites = []message.Enregistrement{e}' '_ = e' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

@@ -36,6 +36,7 @@ const (
 	TypeTXT   Type = 16
 	TypeAAAA  Type = 28 // une adresse IPv6
 	TypeSRV   Type = 33
+	TypeDS    Type = 43 // empreinte DNSSEC, rangée dans la zone du PARENT
 	TypeOPT   Type = 41 // EDNS : pas un vrai enregistrement, voir edns.go
 	TypeHTTPS Type = 65
 	TypeIXFR  Type = 251 // copie d'une zone entière
@@ -44,7 +45,7 @@ const (
 )
 
 var nomsDesTypes = map[Type]string{TypeA: "A", TypeNS: "NS", TypeCNAME: "CNAME", TypeSOA: "SOA", TypePTR: "PTR",
-	TypeMX: "MX", TypeTXT: "TXT", TypeAAAA: "AAAA", TypeSRV: "SRV", TypeOPT: "OPT", TypeHTTPS: "HTTPS",
+	TypeMX: "MX", TypeTXT: "TXT", TypeAAAA: "AAAA", TypeSRV: "SRV", TypeOPT: "OPT", TypeHTTPS: "HTTPS", TypeDS: "DS",
 	TypeIXFR: "IXFR", TypeAXFR: "AXFR", TypeANY: "ANY"}
 
 // String rend le nom du type, ou TYPE123 pour un type inconnu (RFC 3597 § 5).

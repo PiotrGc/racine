@@ -16,16 +16,18 @@ import (
 	"github.com/PiotrGc/racine/internal/blocage"
 	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/message"
+	"github.com/PiotrGc/racine/internal/resolution"
 	"github.com/PiotrGc/racine/internal/serveur"
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.3.0"
+const version = "0.4.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
 	version, reseauPrive bool
 	lire, ecouter, amont string
+	mode, trace, type_   string
 	bloquer, autoriser   string
 	cacheMo              int
 }
@@ -40,6 +42,9 @@ func main() {
 	flag.IntVar(&o.cacheMo, "cache", 32, "taille du cache, en `Mo`")
 	flag.StringVar(&o.bloquer, "bloquer", "", "`fichier` des domaines refusés, un par ligne ; rechargé dès qu'il change")
 	flag.StringVar(&o.autoriser, "autoriser", "", "`fichier` des exceptions, prioritaires sur -bloquer")
+	flag.StringVar(&o.mode, "mode", "transmettre", "transmettre (à -amont) ou resoudre (depuis les serveurs racine)")
+	flag.StringVar(&o.trace, "trace", "", "cherche ce `nom` depuis la racine, en affichant chaque étape")
+	flag.StringVar(&o.type_, "type", "A", "`type` demandé par -trace (A, AAAA, MX, TXT, NS…)")
 	flag.Parse()
 	switch {
 	case flag.NArg() > 0:
@@ -48,6 +53,10 @@ func main() {
 		fmt.Println("racine", version)
 	case o.lire != "":
 		if err := lireFichier(os.Stdout, o.lire); err != nil {
+			quitter(1, err)
+		}
+	case o.trace != "":
+		if err := tracer(os.Stdout, o.trace, o.type_); err != nil {
 			quitter(1, err)
 		}
 	case o.ecouter != "":
@@ -67,19 +76,33 @@ func servir(ctx context.Context, o options) (int, error) {
 	if err := serveur.VerifierAdresse(o.ecouter, o.reseauPrive); err != nil {
 		return 2, err
 	}
-	resolveur, err := netip.ParseAddrPort(o.amont)
-	if err != nil {
-		return 2, fmt.Errorf("-amont %q : attendu une IP et un port (1.1.1.1:53)", o.amont)
+	var chercher amont
+	origine := "part de la racine"
+	switch {
+	case o.mode == "transmettre":
+		resolveur, err := netip.ParseAddrPort(o.amont)
+		if err != nil {
+			return 2, fmt.Errorf("-amont %q : attendu une IP et un port (1.1.1.1:53)", o.amont)
+		}
+		chercher, origine = transmettre(resolveur), "transmet à "+o.amont
+	case o.mode != "resoudre":
+		return 2, fmt.Errorf("-mode %q : attendu transmettre ou resoudre", o.mode)
+	case o.amont != "":
+		return 2, errors.New("-amont ne sert pas avec -mode resoudre")
+	default:
+		chercher = resolution.Nouveau(nil).Resoudre
 	}
 	if o.cacheMo < 1 || o.cacheMo > 4096 {
 		return 2, fmt.Errorf("-cache %d : attendu de 1 à 4096 Mo", o.cacheMo)
 	}
-	s := &service{amont: transmettre(resolveur), cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
+	s := &service{amont: chercher, cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
 	switch {
 	case o.bloquer != "":
-		if s.liste, err = blocage.Charger(o.bloquer, o.autoriser); err != nil {
+		liste, err := blocage.Charger(o.bloquer, o.autoriser)
+		if err != nil {
 			return 1, err
 		}
+		s.liste = liste
 		noter(fmt.Sprintf("%d domaines bloqués", s.liste.Taille()))
 		go s.liste.Surveiller(ctx, 10*time.Second, noter)
 	case o.autoriser != "":
@@ -89,8 +112,33 @@ func servir(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	noter(fmt.Sprintf("version %s, écoute sur %s, transmet à %s", version, srv.Adresse(), resolveur))
+	noter(fmt.Sprintf("version %s, écoute sur %s, %s", version, srv.Adresse(), origine))
 	return 1, srv.Servir(ctx)
+}
+
+// tracer cherche un nom depuis la racine et affiche chaque serveur interrogé, puis la réponse.
+func tracer(sortie io.Writer, nom, type_ string) error {
+	n, err := message.NomDepuisTexte(nom)
+	if err != nil {
+		return fmt.Errorf("-trace %q : %w", nom, err)
+	}
+	t, err := message.TypeDepuisTexte(type_)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(sortie, "%-24s %-15s question → réponse\n", "zone", "serveur")
+	ctx, annuler := context.WithTimeout(context.Background(), 20*time.Second)
+	defer annuler()
+	suivre := func(etape string) { fmt.Fprintln(sortie, etape) }
+	r, err := resolution.Nouveau(suivre).Resoudre(ctx, message.Question{Nom: n, Type: t, Classe: message.ClasseIN})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(sortie, "\n%s\n", r.Code)
+	for _, e := range r.Reponses {
+		fmt.Fprintln(sortie, e)
+	}
+	return nil
 }
 
 // lireFichier affiche un message DNS. Un message fait 65 535 octets au plus : la suite d'un fichier plus gros n'est pas
