@@ -18,15 +18,17 @@ import (
 	"github.com/PiotrGc/racine/internal/message"
 )
 
+var client = netip.MustParseAddr("127.0.0.1")
+
 // demander pose une question au service, sans passer par le réseau.
 func demander(t *testing.T, s *service, nom string, type_ message.Type) *message.Message {
 	t.Helper()
-	return s.repondre(t.Context(), netip.MustParseAddr("127.0.0.1"), fauxdns.Question(nom, type_))
+	return s.repondre(t.Context(), client, fauxdns.Question(nom, type_))
 }
 
 func TestReserves(t *testing.T) {
 	sortis := 0
-	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) {
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: func(context.Context, message.Question) (*message.Message, error) {
 		sortis++
 		return &message.Message{}, nil
 	}}
@@ -63,7 +65,7 @@ func TestTransmettre(t *testing.T) {
 		}
 		return []*message.Message{fauxdns.Reponse(q, fauxdns.Ligne("exemple.test", message.TypeA, 60, "192.0.2.1"))}
 	})
-	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: transmettre(resolveur), sansReserves: true}
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: transmettre(resolveur), sansReserves: true}
 	if r := demander(t, s, "exemple.test", message.TypeA); len(r.Reponses) != 1 || essais.Load() != 2 {
 		t.Errorf("%v après %d essais", r, essais.Load())
 	}
@@ -72,7 +74,7 @@ func TestTransmettre(t *testing.T) {
 // TestDeuxiemeDemande : elle vient du cache, rien ne sort du PC.
 func TestDeuxiemeDemande(t *testing.T) {
 	sortis := 0
-	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) {
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: func(context.Context, message.Question) (*message.Message, error) {
 		sortis++
 		return &message.Message{Reponses: []message.Enregistrement{fauxdns.Ligne("example.org", message.TypeA, 60, "192.0.2.1")}}, nil
 	}}
@@ -80,6 +82,9 @@ func TestDeuxiemeDemande(t *testing.T) {
 		if r := demander(t, s, "example.org", message.TypeA); len(r.Reponses) != 1 {
 			t.Errorf("%v", r)
 		}
+	}
+	if p := page(s); !strings.Contains(p, "{resultat=\"cache\"} 2\n") || !strings.Contains(p, "{resultat=\"resolue\"} 1\n") {
+		t.Errorf("mal comptées :\n%s", p)
 	}
 	if sortis != 1 {
 		t.Errorf("%d questions sorties, attendu 1", sortis)
@@ -99,7 +104,7 @@ func TestBlocage(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sortis []string
-	s := &service{sansReserves: true, liste: liste, cache: cache.Nouveau(1<<20, time.Now), amont: func(_ context.Context, q message.Question) (*message.Message, error) {
+	s := &service{sansReserves: true, liste: liste, cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: func(_ context.Context, q message.Question) (*message.Message, error) {
 		sortis = append(sortis, q.Nom.String())
 		return &message.Message{Reponses: []message.Enregistrement{ // chaque nom est un autre nom de cdn.pub.test
 			{Nom: q.Nom, Type: message.TypeCNAME, Classe: 1, TTL: 60, Donnees: []byte(fauxdns.Nom("cdn.pub.test"))},
@@ -113,14 +118,17 @@ func TestBlocage(t *testing.T) {
 			t.Errorf("CNAME vers un domaine bloqué : %v", r)
 		}
 	}
+	if !strings.Contains(page(s), "{resultat=\"bloquee\"} 3\n") {
+		t.Errorf("blocages mal comptés :\n%s", page(s))
+	}
 	if r := demander(t, s, "permis.example.org", message.TypeA); len(r.Reponses) != 2 {
 		t.Errorf("exception : %v", r)
 	}
 }
 
 func TestPanne(t *testing.T) {
-	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) { return nil, errors.New("panne") }}
-	if r := demander(t, s, "example.org", message.TypeA); r.Code != message.CodeEchec {
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: func(context.Context, message.Question) (*message.Message, error) { return nil, errors.New("panne") }}
+	if r := demander(t, s, "example.org", message.TypeA); r.Code != message.CodeEchec || !strings.Contains(page(s), "{resultat=\"echec\"} 1\n") {
 		t.Errorf("%v", r)
 	}
 }

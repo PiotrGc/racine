@@ -126,7 +126,7 @@ func TestSurveiller(t *testing.T) {
 			t.Fatal(err)
 		}
 		var notes []string
-		go l.Surveiller(t.Context(), 10*time.Second, func(note string) { notes = append(notes, note) })
+		go l.Surveiller(t.Context(), 10*time.Second, func(note string, _ bool) { notes = append(notes, note) })
 		synctest.Wait()
 		attendre := func() { time.Sleep(11 * time.Second); synctest.Wait() }
 		attendre()

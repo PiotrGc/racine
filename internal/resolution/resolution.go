@@ -29,6 +29,7 @@ const (
 	maxProfondeur = 4      // chercher l'adresse d'un serveur, dont le serveur n'a pas d'adresse non plus…
 	maxServeurs   = 13     // retenus par délégation ; la racine et com. en ont 13
 	maxSans       = 3      // serveurs sans adresse recherchés par délégation (attaque NXNS, voir adressesDe)
+	maxSansTotal  = 10     // et pour toute la question
 	maxMinimise   = 10     // questions raccourcies par nom (RFC 9156 § 2.3) ; ensuite, le nom entier
 	maxZones      = 20_000 // délégations retenues en mémoire
 	dureeZoneMax  = 24 * time.Hour
@@ -83,7 +84,7 @@ func Nouveau(suivre func(string)) *Resolveur {
 
 // Resoudre trouve la réponse à une question.
 func (r *Resolveur) Resoudre(ctx context.Context, q message.Question) (*message.Message, error) {
-	e := &enquete{r: r, reste: maxRequetes}
+	e := &enquete{r: r, reste: maxRequetes, resteSans: maxSansTotal, introuvables: map[message.Nom]bool{}}
 	return e.trouver(ctx, q, 0)
 }
 
@@ -91,6 +92,9 @@ func (r *Resolveur) Resoudre(ctx context.Context, q message.Question) (*message.
 type enquete struct {
 	r     *Resolveur
 	reste int // requêtes encore permises
+
+	resteSans    int                  // recherches d'adresse de serveur encore permises
+	introuvables map[message.Nom]bool // serveurs dont l'adresse a déjà été cherchée en vain
 }
 
 // trouver cherche un nom, puis suit les CNAME. Chaque nom visé est cherché depuis le début : ce qu'un serveur dit de la
@@ -183,7 +187,10 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 	if trouvees := e.adressesDe(ctx, z, profondeur); len(trouvees) > 0 {
 		if essayer(trouvees, delais[0]) {
 			if err == nil && z.nom != message.Racine {
-				e.r.retenir(&zone{z.nom, append(trouvees, z.adresses...), z.sans, z.finit})
+				// Borné comme la glue : sinon la liste grossirait à chaque nouvelle recherche.
+				connues := slices.DeleteFunc(slices.Clone(z.adresses), func(a netip.Addr) bool { return slices.Contains(trouvees, a) })
+				toutes := append(slices.Clone(trouvees), connues...)
+				e.r.retenir(&zone{z.nom, toutes[:min(len(toutes), 2*maxServeurs)], z.sans, z.finit})
 			}
 			return r, sous, err
 		}
@@ -205,19 +212,29 @@ func publique(a netip.Addr) bool {
 
 // adressesDe cherche l'adresse des serveurs donnés sans elle. Le premier trouvé suffit, et trois au plus sont cherchés :
 // dans l'attaque NXNS, une délégation nomme des dizaines de serveurs inexistants chez une victime, et chaque question
-// posée à racine en ferait partir des dizaines vers elle.
+// posée à racine en ferait partir des dizaines vers elle. Un échec est retenu, et le total borné pour toute la question :
+// changer de zone ou recommencer ne donne pas droit à de nouveaux essais.
 func (e *enquete) adressesDe(ctx context.Context, z *zone, profondeur int) (adresses []netip.Addr) {
 	for _, nom := range z.sans[:min(len(z.sans), maxSans)] {
+		cle := nom.Cle()
+		if e.introuvables[cle] {
+			continue
+		}
+		if e.resteSans--; e.resteSans < 0 {
+			break
+		}
+		e.introuvables[cle] = true // tant qu'aucune adresse n'est trouvée
 		r, err := e.trouver(ctx, message.Question{Nom: nom, Type: message.TypeA, Classe: message.ClasseIN}, profondeur+1)
 		if err != nil {
 			continue
 		}
 		for _, ligne := range r.Reponses {
-			if a, ok := ligne.Adresse(); ok {
+			if a, ok := ligne.Adresse(); ok && len(adresses) < 2*maxServeurs && !slices.Contains(adresses, a) {
 				adresses = append(adresses, a)
 			}
 		}
 		if len(adresses) > 0 {
+			delete(e.introuvables, cle)
 			break
 		}
 	}

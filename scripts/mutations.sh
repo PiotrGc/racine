@@ -111,7 +111,7 @@ M=./internal/serveur/
 muter "toutes les questions recopiées" internal/serveur/serveur.go 'if len(q.Questions) == 1 { //' 'if true { //' $M
 M=.
 F=service.go
-muter "CNAME vers un domaine bloqué accepté" $F 'if s.detourne(q, r) {' 'if false {' $M
+muter "CNAME vers un domaine bloqué accepté" $F 'case s.detourne(q, r):' 'case false:' $M
 muter "exception ignorée pour un CNAME" $F 'if s.liste == nil || s.liste.Autorise(q.Nom) {' 'if s.liste == nil {' $M
 muter "domaine bloqué demandé dehors" $F 'if s.liste != nil && s.liste.Bloque(q.Nom) {' 'if false {' $M
 
@@ -134,12 +134,30 @@ partie=V0.5
 muter "glue hors zone crue" $F '&& serveur.Dans(z.nom) &&' '&& true &&' $M
 muter "autres noms acceptés dans la réponse" $F '|| !e.Nom.Egal(q.Nom):' '|| false:' $M
 muter "tous les serveurs sans adresse cherchés" $F 'z.sans[:min(len(z.sans), maxSans)]' 'z.sans' $M
+muter "serveurs introuvables recherchés encore" $F 'if e.introuvables[cle] {' 'if false {' $M
+muter "recherches de serveurs sans limite totale" $F 'e.resteSans < 0 {' 'false {' $M
 muter "budget sans limite" $F 'if e.reste--; e.reste < 0 {' 'if e.reste--; false {' $M
 muter "nom entier montré à tous" $F 'envoi, entier := q, raccourcies >= maxMinimise ||' 'envoi, entier := q, true ||' $M
 muter "pas de repli sur le nom entier" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case err == nil:' $M
 muter "repli même sous la racine" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case false:' $M
 muter "adresses locales interrogées" $F 'if !e.r.locales && !publique(a) {' 'if false {' $M
 muter "adresses de Tailscale publiques" $F 'netip.MustParsePrefix("100.64.0.0/10")' 'netip.MustParsePrefix("100.64.0.0/16")' $M
+
+# ---------- V0.6 : métriques et journal ----------
+partie=V0.6
+M=.
+F=journal.go
+muter "journal sans limite" $F 'j.taille+int64(len(texte)) > j.maxOctets {' 'false {' $M
+muter "taille d'un journal repris oubliée" $F 'j.f, j.taille = f, info.Size()' 'j.f, j.taille = f, 0*info.Size()' $M
+muter "journal lisible par tous" $F '0o600' '0o644' $M
+muter "ligne perdue pas comptée" $F 'if err != nil { // disque plein' 'if false { // disque plein' $M
+F=metriques.go
+muter "cache compté dans les durées" $F 'if r != resolue {' 'if false {' $M
+muter "paniers pas cumulés" $F 'cumul += c.paniers[i]' 'cumul = c.paniers[i]' $M
+muter "refus de liste compté réussi" $F 'c.recharges[reussi]++' 'c.recharges[true || reussi]++' $M
+F=service.go
+muter "réponse du cache comptée résolue" $F 'case garde:' 'case garde && false:' $M
+muter "échec compté résolu" $F 'Code: message.CodeEchec}, enEchec' 'Code: message.CodeEchec}, resolue' $M
 
 wait
 cat "$dossier"/*.verdict

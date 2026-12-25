@@ -19,31 +19,51 @@ type amont func(ctx context.Context, q message.Question) (*message.Message, erro
 
 // service répond aux questions.
 type service struct {
-	amont amont
-	cache *cache.Cache
-	liste *blocage.Liste // nil : rien n'est bloqué
+	amont     amont
+	cache     *cache.Cache
+	liste     *blocage.Liste // nil : rien n'est bloqué
+	journal   *journal       // nil : pas de journal
+	compteurs *compteurs
 	// sansReserves envoie aussi les noms réservés à l'amont. Pour les tests seulement, qui utilisent « .test ».
 	sansReserves bool
 }
 
-// repondre est la fonction donnée au serveur. Elle rend toujours un message : une panne devient un SERVFAIL.
-func (s *service) repondre(ctx context.Context, _ netip.Addr, q message.Question) *message.Message {
+// repondre est la fonction donnée au serveur. Elle rend toujours un message, compte la question et l'écrit au journal.
+func (s *service) repondre(ctx context.Context, client netip.Addr, q message.Question) *message.Message {
+	debut := time.Now()
+	r, res := s.trouver(ctx, q)
+	duree := time.Since(debut)
+	s.compteurs.question(res, duree)
+	if s.journal != nil {
+		s.journal.ecrire(ligneJournal{Heure: debut.UTC().Format("2006-01-02T15:04:05.000Z"), Client: client.Unmap().String(),
+			Nom: q.Nom.String(), Type: q.Type.String(), Code: r.Code.String(), Resultat: res,
+			DureeMs: float64(duree.Microseconds()) / 1000, Reponses: len(r.Reponses)})
+	}
+	return r
+}
+
+// trouver rend la réponse et dit d'où elle vient. Une panne devient un SERVFAIL.
+func (s *service) trouver(ctx context.Context, q message.Question) (*message.Message, resultat) {
 	if !s.sansReserves {
 		if r := reserve(q); r != nil {
-			return r
+			return r, reservee
 		}
 	}
 	if s.liste != nil && s.liste.Bloque(q.Nom) {
-		return refus()
+		return refus(), bloquee
 	}
-	r, _, err := s.cache.Obtenir(ctx, q, cache.Chercher(s.amont))
-	if err != nil {
-		return &message.Message{Code: message.CodeEchec}
+	r, garde, err := s.cache.Obtenir(ctx, q, cache.Chercher(s.amont))
+	switch {
+	case err != nil:
+		return &message.Message{Code: message.CodeEchec}, enEchec
+	case r.Code != message.CodeOK && r.Code != message.CodeInconnu:
+		return r, enEchec
+	case s.detourne(q, r):
+		return refus(), bloquee
+	case garde:
+		return r, duCache
 	}
-	if s.detourne(q, r) {
-		return refus()
-	}
-	return r
+	return r, resolue
 }
 
 // refus est la réponse à un domaine bloqué : « ce nom n'existe pas ». Le navigateur n'essaie même pas de se connecter.

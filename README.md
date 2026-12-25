@@ -34,6 +34,16 @@ org.                     199.19.53.1     www.wikipedia.org. A → voir wikipedia
 wikipedia.org.           198.35.27.27    www.wikipedia.org. A → CNAME dyna.wikimedia.org. (11 ms)
 ```
 
+## Voir ce qui se passe
+
+`-metriques 127.0.0.1:9153` sert `/metrics` pour Prometheus : `racine_questions_total{resultat=…}` (`cache`, `resolue`, `bloquee`, `reservee`, `echec`), `racine_recherche_seconds` (histogramme des recherches dehors), `racine_cache_entrees`, `racine_cache_octets`, `racine_liste_domaines`, `racine_liste_rechargements_total{resultat=…}`, `racine_journal_lignes_perdues_total`. Aucun nom de domaine n'y figure.
+
+`-journal racine.log` écrit une ligne JSON par question. Au-delà de `-journal-mo` (10 Mo), le fichier est renommé en `.1` et un neuf commence. C'est un historique de navigation : droits `0600`, jamais dans le dépôt.
+
+```json
+{"ts":"2026-12-25T12:00:00.123Z","client":"127.0.0.1","nom":"example.org.","type":"A","code":"NOERROR","resultat":"resolue","duree_ms":31.2,"reponses":2}
+```
+
 ## Les défenses
 
 - **Fausses réponses** (RFC 5452) : un port source et un identifiant imprévisibles par requête, la question comparée, et un paquet qui ne correspond pas est ignoré sans arrêter l'attente.

@@ -148,8 +148,8 @@ func lire(r io.Reader) (*ensemble, error) {
 }
 
 // Surveiller recharge la liste quand un fichier change, jusqu'à la fin du contexte. noter reçoit une phrase à chaque
-// rechargement, réussi ou refusé. Une liste refusée n'est relue que si le fichier change encore.
-func (l *Liste) Surveiller(ctx context.Context, intervalle time.Duration, noter func(string)) {
+// rechargement, et dit s'il a réussi. Une liste refusée n'est relue que si le fichier change encore.
+func (l *Liste) Surveiller(ctx context.Context, intervalle time.Duration, noter func(phrase string, reussi bool)) {
 	vu := l.etatFichiers()
 	horloge := time.NewTicker(intervalle)
 	defer horloge.Stop()
@@ -165,9 +165,9 @@ func (l *Liste) Surveiller(ctx context.Context, intervalle time.Duration, noter 
 		}
 		vu = etat
 		if err := l.Recharger(); err != nil {
-			noter(fmt.Sprintf("nouvelle liste refusée, l'ancienne reste : %v", err))
+			noter(fmt.Sprintf("nouvelle liste refusée, l'ancienne reste : %v", err), false)
 		} else {
-			noter(fmt.Sprintf("liste rechargée : %d domaines", l.Taille()))
+			noter(fmt.Sprintf("liste rechargée : %d domaines", l.Taille()), true)
 		}
 	}
 }

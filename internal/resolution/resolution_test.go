@@ -288,7 +288,7 @@ func TestCentServeurs(t *testing.T) {
 	}
 	m.serveur("127.0.0.3", autorite("test", lignes...))
 	m.serveur("127.0.0.4", autorite("victime.test"))
-	if _, err := m.demander("www.pirate.test", a); err == nil {
+	if _, err := m.demander("a.b.c.pirate.test", a); err == nil {
 		t.Error("résolu")
 	}
 	victime := 0
@@ -299,6 +299,47 @@ func TestCentServeurs(t *testing.T) {
 	}
 	if victime == 0 || victime > 3 {
 		t.Errorf("%d requêtes chez la victime, attendu 1 à 3", victime)
+	}
+}
+
+// TestSansTotal : chaque zone renvoie vers une autre, avec trois serveurs inexistants à chaque fois. Le total est borné
+// pour toute la question, pas seulement par zone.
+func TestSansTotal(t *testing.T) {
+	m := nouveauMonde(t)
+	e := &enquete{r: m.resolv, reste: maxRequetes, resteSans: maxSansTotal, introuvables: map[message.Nom]bool{}}
+	m.serveur("127.0.0.2", autorite("."))
+	for i := range 10 {
+		z := &zone{nom: fauxdns.Nom("test")}
+		for j := range 3 {
+			z.sans = append(z.sans, fauxdns.Nom(fmt.Sprintf("n%d.victime%d", j, i)))
+		}
+		e.adressesDe(t.Context(), z, 0)
+	}
+	if n := len(m.recues()); n != maxSansTotal {
+		t.Errorf("%d recherches, attendu %d", n, maxSansTotal)
+	}
+}
+
+// TestAdressesBornees : le nom d'un serveur a cent adresses. Une partie seulement est retenue.
+func TestAdressesBornees(t *testing.T) {
+	m := nouveauMonde(t)
+	lignes := []message.Enregistrement{ligne("exemple.test", ns, "ns.exemple.org")}
+	var cent []message.Enregistrement
+	for i := range 100 {
+		cent = append(cent, ligne("ns.exemple.org", a, fmt.Sprintf("127.0.0.%d", 100+i)))
+		if i == 0 {
+			cent[0] = ligne("ns.exemple.org", a, "127.0.0.4")
+		}
+	}
+	m.serveur("127.0.0.2", autorite(".", ligne("test", ns, "ns.test"), ligne("ns.test", a, "127.0.0.3"), ligne("org", ns, "ns.org"), ligne("ns.org", a, "127.0.0.5")))
+	m.serveur("127.0.0.3", autorite("test", lignes...))
+	m.serveur("127.0.0.5", autorite("org", cent...))
+	m.serveur("127.0.0.4", autorite("exemple.test", ligne("www.exemple.test", a, "192.0.2.10")))
+	if r, err := m.demander("www.exemple.test", a); err != nil || len(r.Reponses) != 1 {
+		t.Fatalf("%v, %v", r, err)
+	}
+	if n := len(m.resolv.plusProche(fauxdns.Nom("www.exemple.test")).adresses); n < 1 || n > 2*maxServeurs {
+		t.Errorf("%d adresses retenues", n)
 	}
 }
 

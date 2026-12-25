@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -21,7 +22,7 @@ import (
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.5.0"
+const version = "0.6.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
@@ -29,7 +30,8 @@ type options struct {
 	lire, ecouter, amont string
 	mode, trace, type_   string
 	bloquer, autoriser   string
-	cacheMo              int
+	metriques, journal   string
+	cacheMo, journalMo   int
 }
 
 func main() {
@@ -45,6 +47,9 @@ func main() {
 	flag.StringVar(&o.mode, "mode", "transmettre", "transmettre (à -amont) ou resoudre (depuis les serveurs racine)")
 	flag.StringVar(&o.trace, "trace", "", "cherche ce `nom` depuis la racine, en affichant chaque étape")
 	flag.StringVar(&o.type_, "type", "A", "`type` demandé par -trace (A, AAAA, MX, TXT, NS…)")
+	flag.StringVar(&o.metriques, "metriques", "", "sert la page /metrics de Prometheus sur cette `adresse` (127.0.0.1:9153)")
+	flag.StringVar(&o.journal, "journal", "", "`fichier` où écrire une ligne JSON par question")
+	flag.IntVar(&o.journalMo, "journal-mo", 10, "taille en `Mo` à partir de laquelle le journal est renommé en « .1 »")
 	flag.Parse()
 	switch {
 	case flag.NArg() > 0:
@@ -95,7 +100,7 @@ func servir(ctx context.Context, o options) (int, error) {
 	if o.cacheMo < 1 || o.cacheMo > 4096 {
 		return 2, fmt.Errorf("-cache %d : attendu de 1 à 4096 Mo", o.cacheMo)
 	}
-	s := &service{amont: chercher, cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
+	s := &service{amont: chercher, compteurs: nouveauxCompteurs(), cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
 	switch {
 	case o.bloquer != "":
 		liste, err := blocage.Charger(o.bloquer, o.autoriser)
@@ -104,9 +109,34 @@ func servir(ctx context.Context, o options) (int, error) {
 		}
 		s.liste = liste
 		noter(fmt.Sprintf("%d domaines bloqués", s.liste.Taille()))
-		go s.liste.Surveiller(ctx, 10*time.Second, noter)
+		go s.liste.Surveiller(ctx, 10*time.Second, func(phrase string, reussi bool) {
+			s.compteurs.recharge(reussi)
+			noter(phrase)
+		})
 	case o.autoriser != "":
 		return 2, errors.New("-autoriser ne sert qu'avec -bloquer")
+	}
+	if o.journal != "" {
+		if o.journalMo < 1 || o.journalMo > 1024 {
+			return 2, fmt.Errorf("-journal-mo %d : attendu de 1 à 1024 Mo", o.journalMo)
+		}
+		j, err := ouvrirJournal(o.journal, int64(o.journalMo)<<20)
+		if err != nil {
+			return 1, err
+		}
+		s.journal = j
+	}
+	if o.metriques != "" {
+		if err := serveur.VerifierAdresse(o.metriques, o.reseauPrive); err != nil {
+			return 2, fmt.Errorf("-metriques : %w", err)
+		}
+		ecoute, err := net.Listen("tcp", o.metriques)
+		if err != nil {
+			return 1, err
+		}
+		page := serveurMetriques(s)
+		defer page.Close()
+		go page.Serve(ecoute) // finit avec Close
 	}
 	srv, err := serveur.Ouvrir(o.ecouter, s.repondre)
 	if err != nil {
