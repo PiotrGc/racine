@@ -1,0 +1,8 @@
+# Le binaire construit par « go build -o racine . »
+/racine
+# Le journal est un historique de navigation, et la liste de blocage a sa propre licence (GPL-3.0) : jamais ici.
+*.log
+*.log.*
+/listes/
+.env
+*.jeton
