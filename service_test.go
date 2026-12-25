@@ -1,0 +1,80 @@
+// Tests du service : noms réservés, transmission et pannes.
+package main
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/PiotrGc/racine/internal/fauxdns"
+	"github.com/PiotrGc/racine/internal/message"
+)
+
+// demander pose une question au service, sans passer par le réseau.
+func demander(t *testing.T, s *service, nom string, type_ message.Type) *message.Message {
+	t.Helper()
+	return s.repondre(t.Context(), netip.MustParseAddr("127.0.0.1"), fauxdns.Question(nom, type_))
+}
+
+func TestReserves(t *testing.T) {
+	sortis := 0
+	s := &service{amont: func(context.Context, message.Question) (*message.Message, error) {
+		sortis++
+		return &message.Message{}, nil
+	}}
+	for _, nom := range []string{"pc.lan", "a.b.TEST", "imprimante.local", "1.1.168.192.in-addr.arpa", "1.0.20.172.in-addr.arpa", "1.2.100.100.in-addr.arpa", "x.onion"} {
+		if r := demander(t, s, nom, message.TypeA); r.Code != message.CodeInconnu {
+			t.Errorf("%s : %v", nom, r.Code)
+		}
+	}
+	if r := demander(t, s, "app.localhost", message.TypeA); len(r.Reponses) != 1 || r.Reponses[0].Valeur() != "127.0.0.1" {
+		t.Errorf("localhost A : %v", r)
+	}
+	if r := demander(t, s, "localhost", message.TypeAAAA); len(r.Reponses) != 1 || r.Reponses[0].Valeur() != "::1" {
+		t.Errorf("localhost AAAA : %v", r)
+	}
+	if sortis != 0 {
+		t.Errorf("%d noms réservés envoyés dehors", sortis)
+	}
+	for _, nom := range []string{"example.org", "montest", "1.1.1.1.in-addr.arpa", "1.0.32.172.in-addr.arpa"} {
+		demander(t, s, nom, message.TypeA)
+	}
+	if sortis != 4 {
+		t.Errorf("%d noms ordinaires envoyés, attendu 4", sortis)
+	}
+}
+
+func TestTransmettre(t *testing.T) {
+	var essais atomic.Int32
+	resolveur := fauxdns.Lancer(t, "127.0.0.1:0", func(q *message.Message, _ bool) []*message.Message {
+		if !q.Recursion {
+			t.Error("un résolveur doit recevoir « cherche pour moi »")
+		}
+		if essais.Add(1) == 1 {
+			return nil // le premier paquet se perd
+		}
+		return []*message.Message{fauxdns.Reponse(q, fauxdns.Ligne("exemple.test", message.TypeA, 60, "192.0.2.1"))}
+	})
+	s := &service{amont: transmettre(resolveur), sansReserves: true}
+	if r := demander(t, s, "exemple.test", message.TypeA); len(r.Reponses) != 1 || essais.Load() != 2 {
+		t.Errorf("%v après %d essais", r, essais.Load())
+	}
+}
+
+func TestPanne(t *testing.T) {
+	s := &service{amont: func(context.Context, message.Question) (*message.Message, error) { return nil, errors.New("panne") }}
+	if r := demander(t, s, "example.org", message.TypeA); r.Code != message.CodeEchec {
+		t.Errorf("%v", r)
+	}
+}
+
+func TestOptions(t *testing.T) {
+	for _, o := range []options{{ecouter: "0.0.0.0:0", amont: "127.0.0.1:53"}, {ecouter: "127.0.0.1:0"}, {ecouter: "127.0.0.1:0", amont: "dns.test:53"}} {
+		if code, err := servir(t.Context(), o); code != 2 || err == nil || !strings.Contains(err.Error(), "adresse") && !strings.Contains(err.Error(), "amont") {
+			t.Errorf("%+v : code %d, %v", o, code, err)
+		}
+	}
+}

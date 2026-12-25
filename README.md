@@ -1,12 +1,14 @@
 # racine
 
-Un résolveur DNS filtrant en Go, écrit à la main (bibliothèque standard seulement, aucun paquet DNS) pour comprendre ce qui se passe entre un nom et une adresse. En cours : voir les branches `v0.x`.
-
-V0.0 : lire et écrire un message DNS, noms compressés compris.
+Un résolveur DNS filtrant en Go, écrit à la main (bibliothèque standard seulement, aucun paquet DNS) pour comprendre ce qui se passe entre un nom et une adresse. En cours : une branche par version.
 
 ```sh
-bash scripts/go.sh go build -o racine .   # Go tourne dans une image épinglée, rien à installer
-./racine -lire exemples/reponse.bin       # affiche un message DNS enregistré
-bash scripts/verifier.sh                  # format, go vet, tests -race, Semgrep, Gitleaks
-bash scripts/go.sh bash scripts/mutations.sh
+bash scripts/go.sh go build -o racine .            # Go tourne dans une image épinglée, rien à installer
+./racine -lire exemples/reponse.bin                # affiche un message DNS enregistré
+./racine -ecouter 127.0.0.1:5300 -amont 1.1.1.1:53 # répond en transmettant à un résolveur choisi
+dig @127.0.0.1 -p 5300 example.org
 ```
+
+racine n'écoute que sur la machine elle-même, ou sur une IP privée avec `-reseau-prive` : un résolveur ouvert à Internet sert à attaquer d'autres gens.
+
+Contrôles : `bash scripts/verifier.sh` (format, go vet, tests `-race`, Semgrep, Gitleaks) et `bash scripts/go.sh bash scripts/mutations.sh`.

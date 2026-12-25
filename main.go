@@ -2,32 +2,74 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/PiotrGc/racine/internal/message"
+	"github.com/PiotrGc/racine/internal/serveur"
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.0.0"
+const version = "0.1.0"
+
+// options : tout ce qui se choisit sur la ligne de commande.
+type options struct {
+	version, reseauPrive bool
+	lire, ecouter, amont string
+}
 
 func main() {
-	afficherVersion := flag.Bool("version", false, "affiche la version et quitte")
-	fichier := flag.String("lire", "", "affiche en clair un message DNS enregistré dans un fichier")
+	var o options
+	flag.BoolVar(&o.version, "version", false, "affiche la version et quitte")
+	flag.StringVar(&o.lire, "lire", "", "affiche en clair un message DNS enregistré dans un `fichier`")
+	flag.StringVar(&o.ecouter, "ecouter", "", "répond aux questions sur cette `adresse`, en UDP et en TCP (127.0.0.1:5300)")
+	flag.BoolVar(&o.reseauPrive, "reseau-prive", false, "accepte d'écouter sur une IP privée, pour un conteneur (jamais partout)")
+	flag.StringVar(&o.amont, "amont", "", "`adresse` du résolveur à qui transmettre les questions (1.1.1.1:53)")
 	flag.Parse()
 	switch {
-	case *afficherVersion:
+	case flag.NArg() > 0:
+		quitter(2, fmt.Errorf("argument en trop : %q", flag.Arg(0)))
+	case o.version:
 		fmt.Println("racine", version)
-	case *fichier != "":
-		if err := lireFichier(os.Stdout, *fichier); err != nil {
+	case o.lire != "":
+		if err := lireFichier(os.Stdout, o.lire); err != nil {
 			quitter(1, err)
 		}
+	case o.ecouter != "":
+		// Ctrl+C, ou « docker stop » (SIGTERM) : finir les réponses en cours, puis s'arrêter.
+		ctx, arreter := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer arreter()
+		if code, err := servir(ctx, o); err != nil {
+			quitter(code, err)
+		}
 	default:
-		quitter(2, errors.New("rien à faire ; essayer -lire exemples/reponse.bin ou -version"))
+		quitter(2, errors.New("rien à faire ; essayer -ecouter 127.0.0.1:5300 -amont 1.1.1.1:53, ou -help"))
 	}
+}
+
+// servir vérifie les options, ouvre les ports et répond jusqu'à l'arrêt. Rend aussi le code de sortie d'une erreur.
+func servir(ctx context.Context, o options) (int, error) {
+	if err := serveur.VerifierAdresse(o.ecouter, o.reseauPrive); err != nil {
+		return 2, err
+	}
+	resolveur, err := netip.ParseAddrPort(o.amont)
+	if err != nil {
+		return 2, fmt.Errorf("-amont %q : attendu une IP et un port (1.1.1.1:53)", o.amont)
+	}
+	s := &service{amont: transmettre(resolveur)}
+	srv, err := serveur.Ouvrir(o.ecouter, s.repondre)
+	if err != nil {
+		return 1, err
+	}
+	fmt.Fprintf(os.Stderr, "racine %s : écoute sur %s, transmet à %s\n", version, srv.Adresse(), resolveur)
+	return 1, srv.Servir(ctx)
 }
 
 // lireFichier affiche un message DNS. Un message fait 65 535 octets au plus : la suite d'un fichier plus gros n'est pas

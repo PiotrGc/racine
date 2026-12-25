@@ -49,6 +49,31 @@ muter "compression oubliée" $F 'dejaEcrits[n] = len(paquet)' '_ = len(paquet)' 
 F=internal/message/edns.go
 muter "taille EDNS sous 512 crue" $F 'return max(int(e.Classe), 512), true' 'return int(e.Classe), true' $M
 
+# ---------- V0.1 : transmettre ----------
+partie=V0.1
+M=./internal/echange/
+F=internal/echange/echange.go
+muter "identifiant pas vérifié" $F 'r.ID != m.ID ||' 'false ||' $M
+muter "question pas comparée" $F 'return len(r.Questions) == 1 && r.Questions[0].Egale(m.Questions[0])' 'return len(r.Questions) == 1' $M
+muter "réponse sans question acceptée" $F 'return r.Code == message.CodeFormat && len(r.Reponses) == 0' 'return true' $M
+muter "réponse coupée gardée" $F 'if err == nil && r.Coupe {' 'if false {' $M
+muter "pas de second essai sans EDNS" $F 'if err == nil && r.Code == message.CodeFormat {' 'if false {' $M
+muter "TCP pas vérifié" $F 'if !correspond(r, m) {' 'if false {' $M
+muter "identifiant fixe" $F 'rand.Read(id[:])' '_ = rand.Read' $M
+M=./internal/serveur/
+F=internal/serveur/serveur.go
+muter "écoute privée sans option" $F 'ip.IsLoopback() || reseauPrive && ip.IsPrivate()' 'ip.IsLoopback() || ip.IsPrivate()' $M
+muter "réponse prise pour une question" $F 'if n < 12 || err == nil && q.Reponse {' 'if n < 12 {' $M
+muter "ANY accepté" $F 'return t == message.TypeANY || t == message.TypeAXFR' 'return t == message.TypeAXFR' $M
+muter "autre classe acceptée" $F 'case q.Questions[0].Classe != message.ClasseIN, refuse(q.Questions[0].Type):' 'case refuse(q.Questions[0].Type):' $M
+muter "gros paquet UDP pas coupé" $F 'min(taille, message.TailleUDP)' '65000 + 0*taille' $M
+muter "connexions TCP sans limite" $F 'places := make(chan struct{}, maxTCP)' 'places := make(chan struct{}, 100*maxTCP)' $M
+M=.
+F=service.go
+muter "noms réservés envoyés dehors" $F 'if zonesReservees[n] {' 'if false {' $M
+muter "majuscules contournent les noms réservés" $F 'for n := q.Nom.Cle(); n != message.Racine' 'for n := q.Nom; n != message.Racine' $M
+muter "un seul essai" $F 'if err == nil || ctx.Err() != nil {' 'if true {' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

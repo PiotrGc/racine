@@ -1,0 +1,100 @@
+// Ce que racine fait d'une question, une fois reçue par internal/serveur : les noms réservés d'abord, puis la réponse
+// d'un autre serveur.
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/PiotrGc/racine/internal/echange"
+	"github.com/PiotrGc/racine/internal/message"
+)
+
+// amont trouve une réponse à l'extérieur : un résolveur choisi (transmettre), ou les serveurs racine.
+type amont func(ctx context.Context, q message.Question) (*message.Message, error)
+
+// service répond aux questions.
+type service struct {
+	amont amont
+	// sansReserves envoie aussi les noms réservés à l'amont. Pour les tests seulement, qui utilisent « .test ».
+	sansReserves bool
+}
+
+// repondre est la fonction donnée au serveur. Elle rend toujours un message : une panne devient un SERVFAIL.
+func (s *service) repondre(ctx context.Context, _ netip.Addr, q message.Question) *message.Message {
+	if !s.sansReserves {
+		if r := reserve(q); r != nil {
+			return r
+		}
+	}
+	r, err := s.amont(ctx, q)
+	if err != nil {
+		return &message.Message{Code: message.CodeEchec}
+	}
+	return r
+}
+
+// transmettre rend un amont qui pose chaque question à un résolveur choisi, avec trois essais : un paquet UDP peut se
+// perdre. Un SERVFAIL ou un REFUSED de ce résolveur est une réponse, rendue telle quelle.
+func transmettre(resolveur netip.AddrPort) amont {
+	return func(ctx context.Context, q message.Question) (r *message.Message, err error) {
+		for _, delai := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
+			essai, annuler := context.WithTimeout(ctx, delai)
+			r, err = echange.Demander(essai, resolveur, q, true)
+			annuler()
+			if err == nil || ctx.Err() != nil {
+				return r, err
+			}
+		}
+		return nil, err
+	}
+}
+
+// zonesReservees : des noms qui n'existent que sur un réseau local, ou pas du tout (RFC 6761, 6762, 7686, 8375, 9476).
+// Les envoyer dehors ne trouverait rien et dévoilerait les noms de mes machines.
+var zonesReservees = func() map[message.Nom]bool {
+	textes := []string{"test", "invalid", "local", "lan", "internal", "onion", "alt", "home.arpa",
+		// Les inverses des adresses privées (RFC 6303) : « qui est 192.168.1.1 ? » ne regarde que mon réseau.
+		"10.in-addr.arpa", "168.192.in-addr.arpa", "127.in-addr.arpa", "254.169.in-addr.arpa", "0.in-addr.arpa",
+		"c.f.ip6.arpa", "d.f.ip6.arpa", "8.e.f.ip6.arpa", "9.e.f.ip6.arpa", "a.e.f.ip6.arpa", "b.e.f.ip6.arpa"}
+	for i := 16; i < 32; i++ {
+		textes = append(textes, fmt.Sprintf("%d.172.in-addr.arpa", i))
+	}
+	for i := 64; i < 128; i++ { // 100.64.0.0/10, les adresses de Tailscale et des opérateurs (RFC 7793)
+		textes = append(textes, fmt.Sprintf("%d.100.in-addr.arpa", i))
+	}
+	zones := map[message.Nom]bool{}
+	for _, texte := range textes {
+		n, err := message.NomDepuisTexte(texte)
+		if err != nil {
+			panic(err) // une faute dans la liste ci-dessus
+		}
+		zones[n] = true
+	}
+	return zones
+}()
+
+const localhost message.Nom = "\x09localhost\x00"
+
+// reserve répond aux noms réservés, ou rend nil si le nom n'en est pas un. localhost est toujours la machine
+// elle-même (RFC 6761 § 6.3) ; les autres n'existent pas.
+func reserve(q message.Question) *message.Message {
+	if q.Nom.Dans(localhost) {
+		r := &message.Message{}
+		switch q.Type {
+		case message.TypeA:
+			r.Reponses = []message.Enregistrement{{Nom: q.Nom, Type: q.Type, Classe: q.Classe, TTL: 3600, Donnees: []byte{127, 0, 0, 1}}}
+		case message.TypeAAAA:
+			r.Reponses = []message.Enregistrement{{Nom: q.Nom, Type: q.Type, Classe: q.Classe, TTL: 3600, Donnees: netip.IPv6Loopback().AsSlice()}}
+		}
+		return r
+	}
+	for n := q.Nom.Cle(); n != message.Racine; n = n.Parent() {
+		if zonesReservees[n] {
+			return &message.Message{Code: message.CodeInconnu}
+		}
+	}
+	return nil
+}
