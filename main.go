@@ -11,18 +11,21 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/message"
 	"github.com/PiotrGc/racine/internal/serveur"
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.1.0"
+const version = "0.2.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
 	version, reseauPrive bool
 	lire, ecouter, amont string
+	cacheMo              int
 }
 
 func main() {
@@ -32,6 +35,7 @@ func main() {
 	flag.StringVar(&o.ecouter, "ecouter", "", "répond aux questions sur cette `adresse`, en UDP et en TCP (127.0.0.1:5300)")
 	flag.BoolVar(&o.reseauPrive, "reseau-prive", false, "accepte d'écouter sur une IP privée, pour un conteneur (jamais partout)")
 	flag.StringVar(&o.amont, "amont", "", "`adresse` du résolveur à qui transmettre les questions (1.1.1.1:53)")
+	flag.IntVar(&o.cacheMo, "cache", 32, "taille du cache, en `Mo`")
 	flag.Parse()
 	switch {
 	case flag.NArg() > 0:
@@ -63,7 +67,10 @@ func servir(ctx context.Context, o options) (int, error) {
 	if err != nil {
 		return 2, fmt.Errorf("-amont %q : attendu une IP et un port (1.1.1.1:53)", o.amont)
 	}
-	s := &service{amont: transmettre(resolveur)}
+	if o.cacheMo < 1 || o.cacheMo > 4096 {
+		return 2, fmt.Errorf("-cache %d : attendu de 1 à 4096 Mo", o.cacheMo)
+	}
+	s := &service{amont: transmettre(resolveur), cache: cache.Nouveau(o.cacheMo<<20, time.Now)}
 	srv, err := serveur.Ouvrir(o.ecouter, s.repondre)
 	if err != nil {
 		return 1, err

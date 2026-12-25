@@ -74,6 +74,22 @@ muter "noms réservés envoyés dehors" $F 'if zonesReservees[n] {' 'if false {'
 muter "majuscules contournent les noms réservés" $F 'for n := q.Nom.Cle(); n != message.Racine' 'for n := q.Nom; n != message.Racine' $M
 muter "un seul essai" $F 'if err == nil || ctx.Err() != nil {' 'if true {' $M
 
+# ---------- V0.2 : le cache ----------
+partie=V0.2
+M=./internal/cache/
+F=internal/cache/cache.go
+muter "expiration ignorée" $F 'if !maintenant.Before(e.finit) {' 'if false {' $M
+muter "TTL pas décompté" $F 'e.TTL -= min(passe, e.TTL)' 'e.TTL -= 0 * passe' $M
+muter "TTL le plus long gardé" $F 'd = min(d, time.Duration(e.TTL)*time.Second)' 'd = max(d%dureeMax, time.Duration(e.TTL)*time.Second)' $M
+muter "mémoire sans limite" $F 'for c.octets > c.maxOctets {' 'for false {' $M
+muter "la plus récente part en premier" $F 'c.oublier(c.ordre.Back())' 'c.oublier(c.ordre.Front())' $M
+muter "ordre d'usage ignoré" $F 'c.ordre.MoveToFront(element)' '_ = element' $M
+muter "recherche liée au premier client" $F 'context.WithoutCancel(ctx), k' 'ctx, k' $M
+muter "demandes pas groupées" $F 'c.enCours[k] = enCours' '_ = enCours' $M
+muter "panne pas gardée" $F 'c.garder(k, &message.Message{Code: message.CodeEchec})' '_ = k' $M
+muter "minimum du SOA ignoré" $F 'min(minimum, e.TTL)' 'min(minimum*0+e.TTL, e.TTL)' $M
+muter "majuscules : autre entrée" $F 'k := cle{q.Nom.Cle(), q.Type}' 'k := cle{q.Nom, q.Type}' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

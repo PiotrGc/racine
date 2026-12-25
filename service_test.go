@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/fauxdns"
 	"github.com/PiotrGc/racine/internal/message"
 )
@@ -21,7 +23,7 @@ func demander(t *testing.T, s *service, nom string, type_ message.Type) *message
 
 func TestReserves(t *testing.T) {
 	sortis := 0
-	s := &service{amont: func(context.Context, message.Question) (*message.Message, error) {
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) {
 		sortis++
 		return &message.Message{}, nil
 	}}
@@ -58,22 +60,40 @@ func TestTransmettre(t *testing.T) {
 		}
 		return []*message.Message{fauxdns.Reponse(q, fauxdns.Ligne("exemple.test", message.TypeA, 60, "192.0.2.1"))}
 	})
-	s := &service{amont: transmettre(resolveur), sansReserves: true}
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: transmettre(resolveur), sansReserves: true}
 	if r := demander(t, s, "exemple.test", message.TypeA); len(r.Reponses) != 1 || essais.Load() != 2 {
 		t.Errorf("%v après %d essais", r, essais.Load())
 	}
 }
 
+// TestDeuxiemeDemande : elle vient du cache, rien ne sort du PC.
+func TestDeuxiemeDemande(t *testing.T) {
+	sortis := 0
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) {
+		sortis++
+		return &message.Message{Reponses: []message.Enregistrement{fauxdns.Ligne("example.org", message.TypeA, 60, "192.0.2.1")}}, nil
+	}}
+	for range 3 {
+		if r := demander(t, s, "example.org", message.TypeA); len(r.Reponses) != 1 {
+			t.Errorf("%v", r)
+		}
+	}
+	if sortis != 1 {
+		t.Errorf("%d questions sorties, attendu 1", sortis)
+	}
+}
+
 func TestPanne(t *testing.T) {
-	s := &service{amont: func(context.Context, message.Question) (*message.Message, error) { return nil, errors.New("panne") }}
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), amont: func(context.Context, message.Question) (*message.Message, error) { return nil, errors.New("panne") }}
 	if r := demander(t, s, "example.org", message.TypeA); r.Code != message.CodeEchec {
 		t.Errorf("%v", r)
 	}
 }
 
 func TestOptions(t *testing.T) {
-	for _, o := range []options{{ecouter: "0.0.0.0:0", amont: "127.0.0.1:53"}, {ecouter: "127.0.0.1:0"}, {ecouter: "127.0.0.1:0", amont: "dns.test:53"}} {
-		if code, err := servir(t.Context(), o); code != 2 || err == nil || !strings.Contains(err.Error(), "adresse") && !strings.Contains(err.Error(), "amont") {
+	for _, o := range []options{{ecouter: "0.0.0.0:0", amont: "127.0.0.1:53"}, {ecouter: "127.0.0.1:0"}, {ecouter: "127.0.0.1:0", amont: "dns.test:53"},
+		{ecouter: "127.0.0.1:0", amont: "127.0.0.1:53", cacheMo: -1}} {
+		if code, err := servir(t.Context(), o); code != 2 || err == nil || !strings.Contains(err.Error(), "adresse") && !strings.Contains(err.Error(), "amont") && !strings.Contains(err.Error(), "cache") {
 			t.Errorf("%+v : code %d, %v", o, code, err)
 		}
 	}

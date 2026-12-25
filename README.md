@@ -9,6 +9,8 @@ bash scripts/go.sh go build -o racine .            # Go tourne dans une image é
 dig @127.0.0.1 -p 5300 example.org
 ```
 
+Les réponses sont gardées en mémoire le temps de leur durée de vie (`-cache 32`, en Mo), y compris « ce nom n'existe pas ». Les demandes identiques arrivées en même temps ne font partir qu'une requête.
+
 racine n'écoute que sur la machine elle-même, ou sur une IP privée avec `-reseau-prive` : un résolveur ouvert à Internet sert à attaquer d'autres gens.
 
 Contrôles : `bash scripts/verifier.sh` (format, go vet, tests `-race`, Semgrep, Gitleaks) et `bash scripts/go.sh bash scripts/mutations.sh`.

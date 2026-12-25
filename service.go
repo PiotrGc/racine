@@ -1,5 +1,5 @@
-// Ce que racine fait d'une question, une fois reçue par internal/serveur : les noms réservés d'abord, puis la réponse
-// d'un autre serveur.
+// Ce que racine fait d'une question, une fois reçue par internal/serveur : les noms réservés d'abord, puis le cache,
+// puis la réponse d'un autre serveur.
 package main
 
 import (
@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/PiotrGc/racine/internal/cache"
 	"github.com/PiotrGc/racine/internal/echange"
 	"github.com/PiotrGc/racine/internal/message"
 )
@@ -18,6 +19,7 @@ type amont func(ctx context.Context, q message.Question) (*message.Message, erro
 // service répond aux questions.
 type service struct {
 	amont amont
+	cache *cache.Cache
 	// sansReserves envoie aussi les noms réservés à l'amont. Pour les tests seulement, qui utilisent « .test ».
 	sansReserves bool
 }
@@ -29,7 +31,7 @@ func (s *service) repondre(ctx context.Context, _ netip.Addr, q message.Question
 			return r
 		}
 	}
-	r, err := s.amont(ctx, q)
+	r, _, err := s.cache.Obtenir(ctx, q, cache.Chercher(s.amont))
 	if err != nil {
 		return &message.Message{Code: message.CodeEchec}
 	}
