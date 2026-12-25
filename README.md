@@ -34,7 +34,19 @@ org.                     199.19.53.1     www.wikipedia.org. A → voir wikipedia
 wikipedia.org.           198.35.27.27    www.wikipedia.org. A → CNAME dyna.wikimedia.org. (11 ms)
 ```
 
+## Les défenses
+
+- **Fausses réponses** (RFC 5452) : un port source et un identifiant imprévisibles par requête, la question comparée, et un paquet qui ne correspond pas est ignoré sans arrêter l'attente.
+- **Serveurs menteurs** : un serveur n'est cru que sur sa zone, adresses de serveurs comprises. Chaque CNAME est revérifié chez celui qui en a le droit.
+- **Travail borné** : 60 requêtes et 12 secondes au plus par question, trois serveurs sans adresse cherchés par délégation (attaque NXNS).
+- **Réseau local** : une adresse privée donnée par un serveur d'Internet n'est jamais interrogée.
+- **Vie privée** : chaque serveur ne voit que la partie du nom utile (RFC 9156), et les noms locaux (`.lan`, `.local`, inverses d'IP privées) ne sortent jamais.
+- **Paquets hostiles** : longueurs vérifiées, pointeurs de compression sans boucle, lecture testée par fuzzing.
+
 ## Limites
+
+Pas de DNSSEC : une réponse n'est pas vérifiée par signature. Les serveurs sont interrogés en IPv4 seulement (les adresses IPv6 demandées par les clients, elles, sont trouvées). Une app qui utilise son propre DNS chiffré passe à côté du filtre.
+
 
 
 racine n'écoute que sur la machine elle-même, ou sur une IP privée avec `-reseau-prive` : un résolveur ouvert à Internet sert à attaquer d'autres gens.

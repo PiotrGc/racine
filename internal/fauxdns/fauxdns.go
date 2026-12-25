@@ -5,6 +5,7 @@ package fauxdns
 import (
 	"net"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/PiotrGc/racine/internal/echange"
@@ -109,7 +110,8 @@ func Ligne(nom string, t message.Type, ttl uint32, valeur string) message.Enregi
 
 // SOA fabrique la fiche d'une zone, avec son minimum (la durée des réponses négatives).
 func SOA(zone string, ttl, minimum uint32) message.Enregistrement {
-	donnees := append([]byte(Nom("ns."+zone)), Nom("admin."+zone)...)
+	sous := strings.TrimPrefix(zone, ".") // la racine
+	donnees := append([]byte(Nom("ns."+sous)), Nom("admin."+sous)...)
 	donnees = append(donnees, make([]byte, 16)...)
 	donnees = append(donnees, byte(minimum>>24), byte(minimum>>16), byte(minimum>>8), byte(minimum))
 	return message.Enregistrement{Nom: Nom(zone), Type: message.TypeSOA, Classe: message.ClasseIN, TTL: ttl, Donnees: donnees}

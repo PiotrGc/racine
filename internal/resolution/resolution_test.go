@@ -32,7 +32,7 @@ type monde struct {
 
 func nouveauMonde(t *testing.T) *monde {
 	m := &monde{t: t}
-	m.resolv = &Resolveur{racines: []netip.Addr{netip.MustParseAddr("127.0.0.2")}, zones: map[message.Nom]*zone{}}
+	m.resolv = &Resolveur{racines: []netip.Addr{netip.MustParseAddr("127.0.0.2")}, zones: map[message.Nom]*zone{}, locales: true}
 	return m
 }
 
@@ -192,6 +192,24 @@ func TestServeurSuivant(t *testing.T) {
 	}
 }
 
+// TestMauvaisServeurSeul : un refus, ou une réponse sans autorité, n'est jamais pris pour la vérité.
+func TestMauvaisServeurSeul(t *testing.T) {
+	for quoi, abimer := range map[string]func(r *message.Message){
+		"REFUSED":       func(r *message.Message) { r.Code = message.CodeRefuse },
+		"sans autorité": func(r *message.Message) { r.Autorite = false },
+	} {
+		m := nouveauMonde(t)
+		m.serveur("127.0.0.2", func(q *message.Message, _ bool) []*message.Message {
+			r := fauxdns.Reponse(q, ligne("www.test", a, "203.0.113.66"))
+			abimer(r)
+			return []*message.Message{r}
+		})
+		if r, err := m.demander("www.test", a); err == nil {
+			t.Errorf("%s : %v", quoi, r)
+		}
+	}
+}
+
 // TestDelegationsPiegees : des renvois qui ne descendent pas. Aucun n'est suivi, et la question finit vite en erreur.
 func TestDelegationsPiegees(t *testing.T) {
 	for quoi, vers := range map[string]string{"vers elle-même": "test", "vers le haut": ".", "vers une autre branche": "banque.test"} {
@@ -204,11 +222,13 @@ func TestDelegationsPiegees(t *testing.T) {
 			r.Additionnels = []message.Enregistrement{ligne("ns.test", a, "127.0.0.3")}
 			return []*message.Message{r}
 		})
+		suivis := 0
+		m.resolv.suivre = func(etape string) { suivis += strings.Count(etape, "→ voir") }
 		if r, err := m.demander("www.exemple.test", a); err == nil {
 			t.Errorf("%s : %v", quoi, r)
 		}
-		if n := len(m.recues()); n > 3 {
-			t.Errorf("%s : %d requêtes", quoi, n)
+		if suivis != 1 { // celui de la racine vers test.
+			t.Errorf("%s : %d renvois suivis, attendu 1", quoi, suivis)
 		}
 	}
 }
@@ -223,6 +243,139 @@ func TestServeursCroises(t *testing.T) {
 	}
 	if n := len(m.recues()); n > 20 {
 		t.Errorf("%d requêtes", n)
+	}
+}
+
+// TestZoneVoisine : le serveur de test. donne une fausse adresse pour un serveur de org., où il n'a aucun droit. Et celui
+// d'exemple.test glisse l'adresse de sa victime dans sa réponse.
+func TestZoneVoisine(t *testing.T) {
+	m := nouveauMonde(t)
+	m.serveur("127.0.0.2", autorite(".", ligne("test", ns, "ns.test"), ligne("ns.test", a, "127.0.0.3"),
+		ligne("org", ns, "ns.org"), ligne("ns.org", a, "127.0.0.5")))
+	m.serveur("127.0.0.3", autorite("test", ligne("exemple.test", ns, "ns.example.org"), ligne("ns.example.org", a, "127.0.0.66")))
+	m.serveur("127.0.0.5", autorite("org", ligne("ns.example.org", a, "127.0.0.4")))
+	m.serveur("127.0.0.66", autorite("exemple.test", ligne("www.exemple.test", a, "203.0.113.66")))
+	m.serveur("127.0.0.4", func(q *message.Message, _ bool) []*message.Message {
+		if !q.Questions[0].Nom.Egal(fauxdns.Nom("www.exemple.test")) {
+			return []*message.Message{fauxdns.Reponse(q)}
+		}
+		r := fauxdns.Reponse(q, ligne("www.exemple.test", a, "192.0.2.10"), ligne("www.banque.test", a, "203.0.113.66"))
+		r.Autorites = []message.Enregistrement{ligne("banque.test", ns, "ns.exemple.test")}
+		r.Additionnels = []message.Enregistrement{ligne("www.banque.test", a, "203.0.113.66")}
+		return []*message.Message{r}
+	})
+	r, err := m.demander("www.exemple.test", a)
+	if err != nil || len(r.Reponses) != 1 || r.Reponses[0].Valeur() != "192.0.2.10" || len(r.Autorites) != 0 {
+		t.Errorf("%v, %v", r, err)
+	}
+	for _, d := range m.recues() {
+		if strings.HasPrefix(d, "127.0.0.66 ") {
+			t.Errorf("le serveur pirate a été interrogé : %s", d)
+		}
+	}
+	if z := m.resolv.plusProche(fauxdns.Nom("www.banque.test")); !z.nom.Egal(fauxdns.Nom("test")) {
+		t.Errorf("zone retenue sur parole : %s", z.nom)
+	}
+}
+
+// TestCentServeurs : l'attaque NXNS. Une délégation nomme cent serveurs inexistants chez une victime.
+func TestCentServeurs(t *testing.T) {
+	m := nouveauMonde(t)
+	m.serveur("127.0.0.2", autorite(".", ligne("test", ns, "ns.test"), ligne("ns.test", a, "127.0.0.3")))
+	lignes := []message.Enregistrement{ligne("victime.test", ns, "ns.victime.test"), ligne("ns.victime.test", a, "127.0.0.4")}
+	for i := range 100 {
+		lignes = append(lignes, ligne("pirate.test", ns, fmt.Sprintf("faux%d.victime.test", i)))
+	}
+	m.serveur("127.0.0.3", autorite("test", lignes...))
+	m.serveur("127.0.0.4", autorite("victime.test"))
+	if _, err := m.demander("www.pirate.test", a); err == nil {
+		t.Error("résolu")
+	}
+	victime := 0
+	for _, d := range m.recues() {
+		if strings.HasPrefix(d, "127.0.0.4 ") {
+			victime++
+		}
+	}
+	if victime == 0 || victime > 3 {
+		t.Errorf("%d requêtes chez la victime, attendu 1 à 3", victime)
+	}
+}
+
+// TestBudget : une zone qui renvoie sans fin une étiquette plus bas. Le nom a 120 étiquettes : il en faudrait autant.
+func TestBudget(t *testing.T) {
+	m := nouveauMonde(t)
+	niveau := map[string]int{}
+	var mu sync.Mutex
+	m.serveur("127.0.0.2", func(q *message.Message, _ bool) []*message.Message {
+		mu.Lock()
+		defer mu.Unlock()
+		niveau["n"]++
+		zone := q.Questions[0].Nom.Garder(niveau["n"])
+		r := fauxdns.Reponse(q)
+		r.Autorite = false
+		r.Autorites = []message.Enregistrement{{Nom: zone, Type: ns, Classe: 1, TTL: 60, Donnees: []byte("\x02ns" + zone)}}
+		r.Additionnels = []message.Enregistrement{{Nom: "\x02ns" + zone, Type: a, Classe: 1, TTL: 60, Donnees: []byte{127, 0, 0, 2}}}
+		return []*message.Message{r}
+	})
+	if _, err := m.demander(strings.Repeat("a.", 120), a); err == nil {
+		t.Error("résolu")
+	}
+	if n := len(m.recues()); n < 10 || n > maxRequetes {
+		t.Errorf("%d requêtes, attendu %d au plus", n, maxRequetes)
+	}
+}
+
+// TestMinimisation : ce que chaque serveur apprend du nom cherché.
+func TestMinimisation(t *testing.T) {
+	m := hierarchie(t)
+	if _, err := m.demander("www.exemple.test", message.TypeAAAA); err != nil {
+		t.Fatal(err)
+	}
+	attendu := []string{"127.0.0.2 test. A", "127.0.0.3 exemple.test. A", "127.0.0.4 www.exemple.test. AAAA"}
+	if d := m.recues(); !slices.Equal(d, attendu) {
+		t.Errorf("obtenu %q\nattendu %q", d, attendu)
+	}
+	// Un domaine de premier niveau inconnu : la racine suffit, et n'a pas vu le reste du nom.
+	if r, err := m.demander("secret.monpc.rien", a); err != nil || r.Code != message.CodeInconnu {
+		t.Errorf("%v, %v", r, err)
+	}
+	if d := m.recues(); !slices.Equal(d, []string{"127.0.0.2 rien. A"}) {
+		t.Errorf("la racine a vu %q", d)
+	}
+}
+
+// TestNomIntermediaire : un serveur mal réglé dit que b.exemple.test n'existe pas, alors que a.b.exemple.test existe.
+func TestNomIntermediaire(t *testing.T) {
+	for _, code := range []message.Code{message.CodeInconnu, message.CodeRefuse} {
+		m := nouveauMonde(t)
+		m.serveur("127.0.0.2", autorite(".", ligne("test", ns, "ns.test"), ligne("ns.test", a, "127.0.0.3")))
+		m.serveur("127.0.0.3", autorite("test", ligne("exemple.test", ns, "ns.exemple.test"), ligne("ns.exemple.test", a, "127.0.0.4")))
+		m.serveur("127.0.0.4", func(q *message.Message, _ bool) []*message.Message {
+			if q.Questions[0].Nom.Egal(fauxdns.Nom("a.b.exemple.test")) {
+				return []*message.Message{fauxdns.Reponse(q, ligne("a.b.exemple.test", a, "192.0.2.10"))}
+			}
+			r := fauxdns.Reponse(q)
+			r.Code = code
+			return []*message.Message{r}
+		})
+		if r, err := m.demander("a.b.exemple.test", a); err != nil || len(r.Reponses) != 1 {
+			t.Errorf("%s : %v, %v", code, r, err)
+		}
+	}
+}
+
+func TestAdressesLocales(t *testing.T) {
+	for texte, attendu := range map[string]bool{"198.41.0.4": true, "127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false,
+		"172.17.0.1": false, "169.254.169.254": false, "100.100.100.100": false, "0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "255.255.255.255": false} {
+		if publique(netip.MustParseAddr(texte)) != attendu {
+			t.Errorf("%s : attendu publique = %v", texte, attendu)
+		}
+	}
+	m := hierarchie(t)
+	m.resolv.locales = false // comme en vrai : la fausse racine, en 127.0.0.2, ne doit rien recevoir
+	if _, err := m.demander("www.exemple.test", a); err == nil || len(m.recues()) != 0 {
+		t.Errorf("adresse locale interrogée : %v", err)
 	}
 }
 

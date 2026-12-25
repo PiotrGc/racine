@@ -129,6 +129,18 @@ muter "serveur suivant pas essayé" $F 'err == nil || ctx.Err() != nil {' 'true 
 muter "REFUSED pris pour une réponse" $F 'if m.Code != message.CodeOK && m.Code != message.CodeInconnu {' 'if false {' $M
 muter "SOA oublié" $F 'negative.Autorites = []message.Enregistrement{e}' '_ = e' $M
 
+# ---------- V0.5 : se défendre ----------
+partie=V0.5
+muter "glue hors zone crue" $F '&& serveur.Dans(z.nom) &&' '&& true &&' $M
+muter "autres noms acceptés dans la réponse" $F '|| !e.Nom.Egal(q.Nom):' '|| false:' $M
+muter "tous les serveurs sans adresse cherchés" $F 'z.sans[:min(len(z.sans), maxSans)]' 'z.sans' $M
+muter "budget sans limite" $F 'if e.reste--; e.reste < 0 {' 'if e.reste--; false {' $M
+muter "nom entier montré à tous" $F 'envoi, entier := q, raccourcies >= maxMinimise ||' 'envoi, entier := q, true ||' $M
+muter "pas de repli sur le nom entier" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case err == nil:' $M
+muter "repli même sous la racine" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case false:' $M
+muter "adresses locales interrogées" $F 'if !e.r.locales && !publique(a) {' 'if false {' $M
+muter "adresses de Tailscale publiques" $F 'netip.MustParsePrefix("100.64.0.0/10")' 'netip.MustParsePrefix("100.64.0.0/16")' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

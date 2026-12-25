@@ -28,6 +28,8 @@ const (
 	maxCNAME      = 10     // « voir cet autre nom », à la suite
 	maxProfondeur = 4      // chercher l'adresse d'un serveur, dont le serveur n'a pas d'adresse non plus…
 	maxServeurs   = 13     // retenus par délégation ; la racine et com. en ont 13
+	maxSans       = 3      // serveurs sans adresse recherchés par délégation (attaque NXNS, voir adressesDe)
+	maxMinimise   = 10     // questions raccourcies par nom (RFC 9156 § 2.3) ; ensuite, le nom entier
 	maxZones      = 20_000 // délégations retenues en mémoire
 	dureeZoneMax  = 24 * time.Hour
 )
@@ -68,6 +70,7 @@ type Resolveur struct {
 	racines []netip.Addr
 	port    uint16       // 53, sauf dans les tests
 	suivre  func(string) // reçoit une ligne par échange, pour -trace ; nil sinon
+	locales bool         // accepte d'interroger des adresses locales : pour les tests seulement
 
 	mu    sync.Mutex
 	zones map[message.Nom]*zone
@@ -113,24 +116,41 @@ func (e *enquete) trouver(ctx context.Context, q message.Question, profondeur in
 }
 
 // chercher descend de zone en zone jusqu'à celle qui connaît le nom. La boucle finit toujours : une délégation mène
-// forcément à une zone plus profonde, qui contient encore le nom.
+// forcément à une zone plus profonde, qui contient encore le nom, et le nombre de questions raccourcies est borné.
+//
+// Minimisation (RFC 9156) : chaque serveur ne voit que l'étiquette de plus dont il a besoin. La racine reçoit « org. »,
+// org. reçoit « example.org. », et seul example.org. voit le nom entier.
 func (e *enquete) chercher(ctx context.Context, q message.Question, profondeur int) (*message.Message, error) {
 	depart := q.Nom
 	if q.Type == message.TypeDS {
 		depart = depart.Parent() // un DS se demande au-dessus de la coupure
 	}
 	z := e.r.plusProche(depart)
-	for {
-		r, sous, err := e.interroger(ctx, z, q, profondeur)
-		if err != nil {
+	visibles := z.nom.Etiquettes() + 1 // nombre d'étiquettes montrées
+	for raccourcies := 0; ; raccourcies++ {
+		envoi, entier := q, raccourcies >= maxMinimise || visibles >= q.Nom.Etiquettes()
+		if !entier {
+			envoi = message.Question{Nom: q.Nom.Garder(visibles), Type: message.TypeA, Classe: q.Classe}
+		}
+		r, sous, err := e.interroger(ctx, z, envoi, profondeur)
+		switch {
+		case sous != nil:
+			z = sous
+			e.r.retenir(z)
+			visibles = z.nom.Etiquettes() + 1
+		case entier && err != nil:
 			e.r.oublier(z.nom) // la délégation retenue est peut-être périmée
 			return nil, fmt.Errorf("zone %s : %w", z.nom, err)
-		}
-		if sous == nil {
+		case entier:
 			return r, nil
+		case err == nil && r.Code == message.CodeOK:
+			visibles++ // ce nom existe mais n'est pas une zone à part : montrer une étiquette de plus
+		case err == nil && z.nom.Etiquettes() < 2:
+			return r, nil // la racine ou org. dit que ça n'existe pas : rien n'existe en dessous (RFC 8020)
+		default:
+			// Des serveurs mal réglés disent « n'existe pas » ou une erreur pour un nom intermédiaire. Le nom entier tranche.
+			raccourcies = maxMinimise
 		}
-		z = sous
-		e.r.retenir(z)
 	}
 }
 
@@ -141,6 +161,9 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 	// essayer dit si c'est fini : réponse trouvée, budget épuisé ou temps écoulé.
 	essayer := func(adresses []netip.Addr, delai time.Duration) bool {
 		for _, a := range adresses {
+			if !e.r.locales && !publique(a) {
+				continue
+			}
 			if e.reste--; e.reste < 0 {
 				err = errBudget
 				return true
@@ -170,9 +193,21 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 	return r, sous, err
 }
 
-// adressesDe cherche l'adresse des serveurs donnés sans elle. Le premier trouvé suffit.
+// nonPubliques : ce que netip.Addr ne sait pas reconnaître seul.
+var nonPubliques = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4")}
+
+// publique dit si une adresse est sur Internet. Une délégation piégée peut donner 192.168.1.1 ou 127.0.0.1 comme
+// adresse de serveur : racine enverrait alors des paquets choisis par un inconnu à ma box ou à mes conteneurs.
+func publique(a netip.Addr) bool {
+	return a.IsGlobalUnicast() && !a.IsPrivate() && !slices.ContainsFunc(nonPubliques, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// adressesDe cherche l'adresse des serveurs donnés sans elle. Le premier trouvé suffit, et trois au plus sont cherchés :
+// dans l'attaque NXNS, une délégation nomme des dizaines de serveurs inexistants chez une victime, et chaque question
+// posée à racine en ferait partir des dizaines vers elle.
 func (e *enquete) adressesDe(ctx context.Context, z *zone, profondeur int) (adresses []netip.Addr) {
-	for _, nom := range z.sans {
+	for _, nom := range z.sans[:min(len(z.sans), maxSans)] {
 		r, err := e.trouver(ctx, message.Question{Nom: nom, Type: message.TypeA, Classe: message.ClasseIN}, profondeur+1)
 		if err != nil {
 			continue

@@ -21,7 +21,7 @@ import (
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.4.0"
+const version = "0.5.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
