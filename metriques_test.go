@@ -127,3 +127,67 @@ func TestJournalEnPanne(t *testing.T) {
 		t.Error("ligne perdue pas comptée")
 	}
 }
+
+// TestJournalVieillit : sur trois semaines d'horloge fausse, aucune ligne ne dépasse 7 jours, même sans question, et les
+// 3 derniers jours sont toujours là.
+func TestJournalVieillit(t *testing.T) {
+	const jour = 24 * time.Hour
+	chemin := filepath.Join(t.TempDir(), "racine.log")
+	j, err := ouvrirJournal(chemin, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { j.f.Close() }()
+	debut := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for h := range 24 * 21 {
+		maintenant := debut.Add(time.Duration(h) * time.Hour)
+		if err := j.vieillir(maintenant, 7*jour); err != nil {
+			t.Fatal(err)
+		}
+		if h < 24*14 { // les 7 derniers jours : plus une seule question
+			j.ecrire(ligneJournal{Heure: maintenant.Format(time.RFC3339), Nom: "example.org."})
+		}
+		toutes := lignes(t, chemin)
+		if _, err := os.Stat(chemin + ".1"); err == nil {
+			toutes = append(lignes(t, chemin+".1"), toutes...)
+		}
+		for _, l := range toutes {
+			if heure, _ := time.Parse(time.RFC3339, l.Heure); maintenant.Sub(heure) >= 7*jour {
+				t.Fatalf("heure %d : une ligne de %v", h, maintenant.Sub(heure))
+			}
+		}
+		if h < 24*14 && len(toutes) < min(h+1, 3*24) {
+			t.Fatalf("heure %d : %d lignes seulement", h, len(toutes))
+		}
+		if h == 24*21-1 && len(toutes) != 0 {
+			t.Errorf("%d lignes restent après 7 jours sans question", len(toutes))
+		}
+	}
+	if j.perdues.Load() != 0 {
+		t.Errorf("%d lignes perdues", j.perdues.Load())
+	}
+}
+
+// TestJournalReprisTropVieux : racine était arrêté depuis longtemps, ou la première ligne est abîmée. Le vieux journal
+// part au démarrage, et le neuf reçoit la suite.
+func TestJournalReprisTropVieux(t *testing.T) {
+	for _, vieille := range []string{`{"ts":"2026-01-01T00:00:00.000Z","nom":"example.org."}`, `{"ts":"2026-01-`, `{"ts":"hier"}`} {
+		chemin := filepath.Join(t.TempDir(), "racine.log")
+		os.WriteFile(chemin, []byte(vieille+"\n"), 0o600)
+		j, err := ouvrirJournal(chemin, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := j.vieillir(time.Now(), 7*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		j.ecrire(ligneJournal{Heure: time.Now().UTC().Format(time.RFC3339), Nom: "neuf."})
+		if _, err := os.Stat(chemin + ".1"); err == nil {
+			t.Errorf("%s : toujours là", vieille)
+		}
+		if l := lignes(t, chemin); len(l) != 1 || l[0].Nom != "neuf." {
+			t.Errorf("%s : %v", vieille, l)
+		}
+		j.f.Close()
+	}
+}

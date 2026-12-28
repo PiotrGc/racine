@@ -22,7 +22,7 @@ import (
 )
 
 // version est affichée par « racine -version ». Elle suit les versions du plan (V0.1 → 0.1.0).
-const version = "0.7.0"
+const version = "0.10.0"
 
 // options : tout ce qui se choisit sur la ligne de commande.
 type options struct {
@@ -32,6 +32,7 @@ type options struct {
 	bloquer, autoriser   string
 	metriques, journal   string
 	cacheMo, journalMo   int
+	journalJours         int
 }
 
 func main() {
@@ -50,6 +51,7 @@ func main() {
 	flag.StringVar(&o.metriques, "metriques", "", "sert la page /metrics de Prometheus sur cette `adresse` (127.0.0.1:9153)")
 	flag.StringVar(&o.journal, "journal", "", "`fichier` où écrire une ligne JSON par question")
 	flag.IntVar(&o.journalMo, "journal-mo", 10, "taille en `Mo` à partir de laquelle le journal est renommé en « .1 »")
+	flag.IntVar(&o.journalJours, "journal-jours", 7, "`jours` au bout desquels une ligne du journal est effacée")
 	flag.Parse()
 	switch {
 	case flag.NArg() > 0:
@@ -120,11 +122,15 @@ func servir(ctx context.Context, o options) (int, error) {
 		if o.journalMo < 1 || o.journalMo > 1024 {
 			return 2, fmt.Errorf("-journal-mo %d : attendu de 1 à 1024 Mo", o.journalMo)
 		}
+		if o.journalJours < 1 || o.journalJours > 365 {
+			return 2, fmt.Errorf("-journal-jours %d : attendu de 1 à 365", o.journalJours)
+		}
 		j, err := ouvrirJournal(o.journal, int64(o.journalMo)<<20)
 		if err != nil {
 			return 1, err
 		}
 		s.journal = j
+		go j.surveiller(ctx, time.Duration(o.journalJours)*24*time.Hour)
 	}
 	if o.metriques != "" {
 		if err := serveur.VerifierAdresse(o.metriques, o.reseauPrive); err != nil {

@@ -159,6 +159,16 @@ F=service.go
 muter "réponse du cache comptée résolue" $F 'case garde:' 'case garde && false:' $M
 muter "échec compté résolu" $F 'Code: message.CodeEchec}, enEchec' 'Code: message.CodeEchec}, resolue' $M
 
+# ---------- V0.10 : le journal borné en jours ----------
+partie=V0.10
+M=.
+F=journal.go
+muter "journal pas tourné à la moitié" $F '>= duree/2 {' '>= duree {' $M
+muter "vieux fichier gardé" $F 'return os.Remove(j.chemin + ".1")' 'return nil' $M
+muter "vieux fichier effacé trop tôt" $F 'maintenant.Sub(premiere) >= duree {' 'maintenant.Sub(premiere) >= duree/2 {' $M
+muter "première ligne abîmée : gardée" $F 'if json.Unmarshal(texte, &l) != nil {' 'if json.Unmarshal(texte, &l) != nil && len(texte) < 5 {' $M
+muter "durée pas vérifiée" main.go 'o.journalJours < 1 || o.journalJours > 365' 'o.journalJours < 0' $M
+
 wait
 cat "$dossier"/*.verdict
 problemes=$(cat "$dossier"/*.verdict | grep -vc '^DÉTECTÉE')

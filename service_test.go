@@ -136,9 +136,10 @@ func TestPanne(t *testing.T) {
 func TestOptions(t *testing.T) {
 	for _, o := range []options{{ecouter: "0.0.0.0:0", mode: "resoudre", cacheMo: 1}, {ecouter: "127.0.0.1:0", mode: "transmettre", cacheMo: 1},
 		{ecouter: "127.0.0.1:0", mode: "resoudre", amont: "127.0.0.1:53", cacheMo: 1}, {ecouter: "127.0.0.1:0", mode: "autre", cacheMo: 1},
-		{ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: -1}, {ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: 1, autoriser: "x"}} {
+		{ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: -1}, {ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: 1, autoriser: "x"},
+		{ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: 1, journal: "x", journalMo: 1}, {ecouter: "127.0.0.1:0", mode: "resoudre", cacheMo: 1, journal: "x", journalMo: 1, journalJours: 366}} {
 		if code, err := servir(t.Context(), o); code != 2 || err == nil || !strings.Contains(err.Error(), "adresse") && !strings.Contains(err.Error(), "amont") &&
-			!strings.Contains(err.Error(), "cache") && !strings.Contains(err.Error(), "-mode") && !strings.Contains(err.Error(), "-bloquer") {
+			!strings.Contains(err.Error(), "cache") && !strings.Contains(err.Error(), "-mode") && !strings.Contains(err.Error(), "-bloquer") && !strings.Contains(err.Error(), "-journal-jours") {
 			t.Errorf("%+v : code %d, %v", o, code, err)
 		}
 	}
