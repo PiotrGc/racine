@@ -140,7 +140,7 @@ muter "budget sans limite" $F 'if e.reste--; e.reste < 0 {' 'if e.reste--; false
 muter "nom entier montré à tous" $F 'envoi, entier := q, raccourcies >= maxMinimise ||' 'envoi, entier := q, true ||' $M
 muter "pas de repli sur le nom entier" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case err == nil:' $M
 muter "repli même sous la racine" $F 'case err == nil && z.nom.Etiquettes() < 2:' 'case false:' $M
-muter "adresses locales interrogées" $F 'if !e.r.locales && !publique(a) {' 'if false {' $M
+muter "adresses locales interrogées" $F 'if !e.r.locales && !publique(a) ||' 'if' $M
 muter "adresses de Tailscale publiques" $F 'netip.MustParsePrefix("100.64.0.0/10")' 'netip.MustParsePrefix("100.64.0.0/16")' $M
 
 # ---------- V0.6 : métriques et journal ----------
@@ -168,6 +168,19 @@ muter "vieux fichier gardé" $F 'return os.Remove(j.chemin + ".1")' 'return nil'
 muter "vieux fichier effacé trop tôt" $F 'maintenant.Sub(premiere) >= duree {' 'maintenant.Sub(premiere) >= duree/2 {' $M
 muter "première ligne abîmée : gardée" $F 'if json.Unmarshal(texte, &l) != nil {' 'if json.Unmarshal(texte, &l) != nil && len(texte) < 5 {' $M
 muter "durée pas vérifiée" main.go 'o.journalJours < 1 || o.journalJours > 365' 'o.journalJours < 0' $M
+
+# ---------- V0.11 : les serveurs en IPv6 ----------
+partie=V0.11
+M=./internal/resolution/
+F=internal/resolution/resolution.go
+muter "IPv6 essayée même sans route" $F 'a.Is6() && e.sansIPv6 {' 'false {' $M
+muter "IPv6 avant l'IPv4" $F 'return x.BitLen() - y.BitLen()' 'return y.BitLen() - x.BitLen()' $M
+muter "glue IPv6 oubliée" $F 'ipv6 = append(ipv6, a)' '_ = append(ipv6, a)' $M
+muter "adresse IPv6 pas cherchée" $F '[]message.Type{message.TypeA, message.TypeAAAA}' '[]message.Type{message.TypeA}' $M
+muter "tout bloc IPv6 accepté" $F '!ipv6Publiques.Contains(a) ||' '' $M
+muter "Teredo accepté" $F 'netip.MustParsePrefix("2001::/32")' 'netip.MustParsePrefix("2001:0:1::/48")' $M
+muter "réseau de la machine oublié" $F 'return ok && reseau.Contains(a.AsSlice())' 'return ok && reseau == nil' $M
+muter "toute erreur prise pour une absence de route" $F 'op.Op == "dial" && op.Net == "udp"' 'op.Net == "udp"' $M
 
 wait
 cat "$dossier"/*.verdict

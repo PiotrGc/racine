@@ -67,7 +67,7 @@ Dans un conteneur, racine écoute sur l'IP privée du conteneur (`-reseau-prive`
 
 ## Limites
 
-Pas de DNSSEC : une réponse n'est pas vérifiée par signature. Les serveurs sont interrogés en IPv4 seulement (les adresses IPv6 demandées par les clients, elles, sont trouvées). Une app qui utilise son propre DNS chiffré passe à côté du filtre.
+Pas de DNSSEC : une réponse n'est pas vérifiée par signature. Les serveurs sont interrogés en IPv4 d'abord, puis en IPv6 si aucune adresse IPv4 ne répond ou n'existe ; il faut alors que la machine, ou le réseau du conteneur, ait de l'IPv6. Les serveurs racine le sont en IPv4 seulement. Une app qui utilise son propre DNS chiffré passe à côté du filtre.
 
 
 

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- répartit la charge entre les serveurs, ne protège aucun secret
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -57,8 +58,8 @@ var Racines = []netip.Addr{
 }
 
 // zone est une délégation connue : qui interroger pour les noms sous « nom ». Jamais modifiée une fois créée.
-// shortcut : IPv4 seulement. Un domaine dont tous les serveurs n'ont qu'une adresse IPv6 est introuvable ; à ajouter si
-// ça arrive en vrai.
+// shortcut : IPv4 d'abord, IPv6 quand aucune adresse IPv4 ne répond, et la racine en IPv4 seulement. Une machine sans IPv4
+// du tout ne marcherait pas ; ajouter alors les adresses IPv6 à Racines.
 type zone struct {
 	nom      message.Nom
 	adresses []netip.Addr  // données avec la délégation (« glue »)
@@ -93,6 +94,7 @@ type enquete struct {
 	r     *Resolveur
 	reste int // requêtes encore permises
 
+	sansIPv6     bool                 // cette machine n'a pas de route IPv6 : inutile d'insister
 	resteSans    int                  // recherches d'adresse de serveur encore permises
 	introuvables map[message.Nom]bool // serveurs dont l'adresse a déjà été cherchée en vain
 }
@@ -165,7 +167,7 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 	// essayer dit si c'est fini : réponse trouvée, budget épuisé ou temps écoulé.
 	essayer := func(adresses []netip.Addr, delai time.Duration) bool {
 		for _, a := range adresses {
-			if !e.r.locales && !publique(a) {
+			if !e.r.locales && !publique(a) || a.Is6() && e.sansIPv6 {
 				continue
 			}
 			if e.reste--; e.reste < 0 {
@@ -175,12 +177,14 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 			if r, sous, err = e.demander(ctx, z, a, q, delai); err == nil || ctx.Err() != nil {
 				return true
 			}
+			e.sansIPv6 = e.sansIPv6 || a.Is6() && sansRoute(err)
 		}
 		return false
 	}
-	// Dans un ordre au hasard, pour répartir la charge.
+	// Dans un ordre au hasard, pour répartir la charge, mais l'IPv4 d'abord : elle marche partout où racine tourne.
 	adresses := slices.Clone(z.adresses)
 	rand.Shuffle(len(adresses), func(i, j int) { adresses[i], adresses[j] = adresses[j], adresses[i] })
+	slices.SortStableFunc(adresses, func(x, y netip.Addr) int { return x.BitLen() - y.BitLen() })
 	if essayer(adresses, delais[0]) {
 		return r, sous, err
 	}
@@ -200,14 +204,40 @@ func (e *enquete) interroger(ctx context.Context, z *zone, q message.Question, p
 	return r, sous, err
 }
 
-// nonPubliques : ce que netip.Addr ne sait pas reconnaître seul.
+// sansRoute reconnaît l'échec d'une machine sans IPv6. Ouvrir une socket UDP n'envoie rien : si ça échoue, le problème est
+// ici, pas chez le serveur.
+func sansRoute(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" && op.Net == "udp"
+}
+
+// nonPubliques : ce que netip.Addr ne sait pas reconnaître seul. En IPv6 : Teredo et 6to4, qui cachent une adresse IPv4
+// (donc peut-être une privée), et les deux blocs de documentation.
 var nonPubliques = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4")}
+	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("3fff::/20")}
+
+// ipv6Publiques : le seul bloc IPv6 distribué sur Internet. Tout le reste est refusé : local, privé (fc00::/7), ou une
+// adresse IPv4 déguisée (::ffff:192.168.1.1, 64:ff9b::/96).
+var ipv6Publiques = netip.MustParsePrefix("2000::/3")
 
 // publique dit si une adresse est sur Internet. Une délégation piégée peut donner 192.168.1.1 ou 127.0.0.1 comme
 // adresse de serveur : racine enverrait alors des paquets choisis par un inconnu à ma box ou à mes conteneurs.
+// En IPv6 il y a un piège de plus : mes appareils ont, chez moi, de vraies adresses publiques, que seule la box protège.
 func publique(a netip.Addr) bool {
+	if a.Is6() && (!ipv6Publiques.Contains(a) || voisine(a)) {
+		return false
+	}
 	return a.IsGlobalUnicast() && !a.IsPrivate() && !slices.ContainsFunc(nonPubliques, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
+// voisine dit si une adresse est dans un des réseaux de cette machine. Dans le doute, oui.
+func voisine(a netip.Addr) bool {
+	miennes, err := net.InterfaceAddrs()
+	return err != nil || slices.ContainsFunc(miennes, func(m net.Addr) bool {
+		reseau, ok := m.(*net.IPNet)
+		return ok && reseau.Contains(a.AsSlice())
+	})
 }
 
 // adressesDe cherche l'adresse des serveurs donnés sans elle. Le premier trouvé suffit, et trois au plus sont cherchés :
@@ -220,17 +250,23 @@ func (e *enquete) adressesDe(ctx context.Context, z *zone, profondeur int) (adre
 		if e.introuvables[cle] {
 			continue
 		}
-		if e.resteSans--; e.resteSans < 0 {
-			break
-		}
 		e.introuvables[cle] = true // tant qu'aucune adresse n'est trouvée
-		r, err := e.trouver(ctx, message.Question{Nom: nom, Type: message.TypeA, Classe: message.ClasseIN}, profondeur+1)
-		if err != nil {
-			continue
-		}
-		for _, ligne := range r.Reponses {
-			if a, ok := ligne.Adresse(); ok && len(adresses) < 2*maxServeurs && !slices.Contains(adresses, a) {
-				adresses = append(adresses, a)
+		// AAAA seulement si le serveur existe sans adresse IPv4 : un nom inexistant ne coûte toujours qu'une recherche.
+		for _, type_ := range []message.Type{message.TypeA, message.TypeAAAA} {
+			if e.resteSans--; e.resteSans < 0 {
+				return adresses
+			}
+			r, err := e.trouver(ctx, message.Question{Nom: nom, Type: type_, Classe: message.ClasseIN}, profondeur+1)
+			if err != nil || r.Code != message.CodeOK {
+				break
+			}
+			for _, ligne := range r.Reponses {
+				if a, ok := ligne.Adresse(); ok && len(adresses) < 2*maxServeurs && !slices.Contains(adresses, a) {
+					adresses = append(adresses, a)
+				}
+			}
+			if len(adresses) > 0 {
+				break
 			}
 		}
 		if len(adresses) > 0 {
@@ -342,21 +378,29 @@ func delegation(z *zone, q message.Question, m *message.Message) *zone {
 	if sous == nil {
 		return nil
 	}
+	var ipv6 []netip.Addr // à part : elles ne doivent pas prendre la place des IPv4
 	for _, serveur := range serveurs {
 		trouve := false
 		for _, e := range m.Additionnels {
 			// Une adresse hors de la zone du serveur interrogé n'est pas crue : org. n'a rien à dire sur ns.exemple.com.
-			if e.Type == message.TypeA && e.Classe == message.ClasseIN && e.Nom.Egal(serveur) && serveur.Dans(z.nom) && len(sous.adresses) < 2*maxServeurs {
-				a, _ := e.Adresse()
+			a, ok := e.Adresse()
+			if !ok || e.Classe != message.ClasseIN || !e.Nom.Egal(serveur) || !serveur.Dans(z.nom) {
+				continue
+			}
+			if e.Type == message.TypeAAAA {
+				ipv6 = append(ipv6, a)
+			} else if len(sous.adresses) < 2*maxServeurs {
 				sous.adresses = append(sous.adresses, a)
 				trouve = true
 			}
 		}
-		// Sans adresse, un serveur rangé DANS la zone qu'il sert est introuvable : il faudrait déjà la connaître.
+		// Sans adresse IPv4, un serveur est recherché même s'il en a une IPv6 : cette machine n'a peut-être pas d'IPv6.
+		// Mais un serveur rangé DANS la zone qu'il sert est introuvable : il faudrait déjà la connaître.
 		if !trouve && !serveur.Dans(sous.nom) {
 			sous.sans = append(sous.sans, serveur)
 		}
 	}
+	sous.adresses = append(sous.adresses, ipv6[:min(len(ipv6), 2*maxServeurs-len(sous.adresses))]...)
 	return sous
 }
 

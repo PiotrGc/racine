@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ import (
 )
 
 const (
-	a, ns, cname = message.TypeA, message.TypeNS, message.TypeCNAME
+	a, aaaa, ns, cname = message.TypeA, message.TypeAAAA, message.TypeNS, message.TypeCNAME
 )
 
 // monde est un faux Internet : des serveurs, tous sur le même port, chacun à son adresse.
@@ -79,7 +80,7 @@ func autorite(zone string, lignes ...message.Enregistrement) fauxdns.Repondre {
 				r.Autorites = append(r.Autorites, l)
 				cible, _ := l.Cible()
 				for _, glue := range lignes {
-					if glue.Type == a && glue.Nom.Egal(cible) {
+					if (glue.Type == a || glue.Type == aaaa) && glue.Nom.Egal(cible) {
 						r.Additionnels = append(r.Additionnels, glue)
 					}
 				}
@@ -408,7 +409,9 @@ func TestNomIntermediaire(t *testing.T) {
 
 func TestAdressesLocales(t *testing.T) {
 	for texte, attendu := range map[string]bool{"198.41.0.4": true, "127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false,
-		"172.17.0.1": false, "169.254.169.254": false, "100.100.100.100": false, "0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "255.255.255.255": false} {
+		"172.17.0.1": false, "169.254.169.254": false, "100.100.100.100": false, "0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "255.255.255.255": false,
+		"2606:4700:4700::1111": true, "::1": false, "fe80::1": false, "fd00::1": false, "ff02::1": false, "::ffff:192.168.1.1": false,
+		"64:ff9b::c0a8:101": false, "2002:c0a8:101::1": false, "2001::1": false, "2001:db8::1": false, "3fff::1": false} {
 		if publique(netip.MustParseAddr(texte)) != attendu {
 			t.Errorf("%s : attendu publique = %v", texte, attendu)
 		}
@@ -438,5 +441,70 @@ func TestTrace(t *testing.T) {
 func TestRacines(t *testing.T) {
 	if n := len(slices.Compact(slices.Clone(Racines))); n != 13 {
 		t.Errorf("%d serveurs racine", n)
+	}
+}
+
+// TestServeurIPv6 : deux domaines dont le serveur n'a qu'une adresse IPv6, donnée avec la délégation ou à chercher.
+func TestServeurIPv6(t *testing.T) {
+	m := nouveauMonde(t)
+	if c, err := net.Listen("tcp", "[::1]:0"); err != nil {
+		t.Skip("pas d'IPv6 ici : ", err)
+	} else {
+		c.Close()
+	}
+	m.serveur("127.0.0.2", autorite(".", ligne("test", ns, "ns.test"), ligne("ns.test", a, "127.0.0.3")))
+	m.serveur("127.0.0.3", autorite("test", ligne("six.test", ns, "ns.six.test"), ligne("ns.six.test", aaaa, "::1"),
+		ligne("loin.test", ns, "hote.six.test")))
+	m.serveur("[::1]", func(q *message.Message, tcp bool) []*message.Message {
+		if q.Questions[0].Nom.Dans(fauxdns.Nom("loin.test")) {
+			return autorite("loin.test", ligne("www.loin.test", a, "192.0.2.30"))(q, tcp)
+		}
+		return autorite("six.test", ligne("www.six.test", a, "192.0.2.10"), ligne("hote.six.test", aaaa, "::1"))(q, tcp)
+	})
+	for nom, attendu := range map[string]string{"www.six.test": "192.0.2.10", "www.loin.test": "192.0.2.30"} {
+		if r, err := m.demander(nom, a); err != nil || len(r.Reponses) != 1 || r.Reponses[0].Valeur() != attendu {
+			t.Errorf("%s : %v, %v", nom, r, err)
+		}
+	}
+}
+
+// TestIPv4Dabord : un serveur aux deux adresses n'est jamais interrogé en IPv6 tant que l'IPv4 répond, une machine sans
+// IPv6 ne perd pas son budget à essayer, et les adresses IPv6 ne chassent pas les IPv4.
+func TestIPv4Dabord(t *testing.T) {
+	m := nouveauMonde(t)
+	lignes := []message.Enregistrement{ligne("ns.test", a, "127.0.0.3")}
+	for i := range 40 {
+		lignes = append(lignes, ligne("test", ns, "ns.test"), ligne("ns.test", aaaa, fmt.Sprintf("2001:db8::%d", i+1)))
+	}
+	m.serveur("127.0.0.2", autorite(".", append(lignes[1:], lignes[0])...)) // l'IPv4 en dernier
+	m.serveur("127.0.0.3", autorite("test", ligne("www.test", a, "192.0.2.10")))
+	var etapes []string
+	m.resolv.suivre = func(s string) { etapes = append(etapes, s) }
+	if r, err := m.demander("www.test", a); err != nil || len(r.Reponses) != 1 {
+		t.Fatalf("%v, %v", r, err)
+	}
+	if texte := strings.Join(etapes, "\n"); strings.Contains(texte, "2001:db8") {
+		t.Errorf("IPv6 essayée avant l'IPv4 :\n%s", texte)
+	}
+	z := m.resolv.plusProche(fauxdns.Nom("www.test"))
+	if n := len(z.adresses); n != 2*maxServeurs || !slices.Contains(z.adresses, netip.MustParseAddr("127.0.0.3")) {
+		t.Errorf("%d adresses retenues : %v", n, z.adresses)
+	}
+
+	e := &enquete{r: m.resolv, reste: maxRequetes, sansIPv6: true, introuvables: map[message.Nom]bool{}}
+	seule := &zone{nom: fauxdns.Nom("test"), adresses: []netip.Addr{netip.MustParseAddr("2001:db8::1")}}
+	if _, _, err := e.interroger(t.Context(), seule, fauxdns.Question("www.test", a), 0); err == nil || e.reste != maxRequetes {
+		t.Errorf("sans IPv6 : %v, %d requêtes comptées", err, maxRequetes-e.reste)
+	}
+	if !sansRoute(fmt.Errorf("x : %w", &net.OpError{Op: "dial", Net: "udp", Err: errors.New("network is unreachable")})) ||
+		sansRoute(&net.OpError{Op: "read", Net: "udp", Err: errors.New("connection refused")}) {
+		t.Error("absence de route mal reconnue")
+	}
+}
+
+// TestVoisine : une adresse de mon propre réseau est refusée, même publique.
+func TestVoisine(t *testing.T) {
+	if !voisine(netip.MustParseAddr("127.0.0.9")) || voisine(netip.MustParseAddr("2606:4700:4700::1111")) {
+		t.Error("réseau de la machine mal reconnu")
 	}
 }
