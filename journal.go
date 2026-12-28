@@ -118,9 +118,7 @@ func premiereHeure(chemin string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	var l ligneJournal
-	if json.Unmarshal(texte, &l) != nil {
-		return time.Time{}, true
-	}
+	_ = json.Unmarshal(texte, &l) // une ligne abîmée laisse l'heure vide, que Parse refuse
 	heure, err := time.Parse(time.RFC3339, l.Heure)
 	if err != nil {
 		return time.Time{}, true

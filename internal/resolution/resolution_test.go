@@ -472,11 +472,11 @@ func TestServeurIPv6(t *testing.T) {
 // IPv6 ne perd pas son budget à essayer, et les adresses IPv6 ne chassent pas les IPv4.
 func TestIPv4Dabord(t *testing.T) {
 	m := nouveauMonde(t)
-	lignes := []message.Enregistrement{ligne("ns.test", a, "127.0.0.3")}
+	lignes := []message.Enregistrement{ligne("test", ns, "ns.test")}
 	for i := range 40 {
-		lignes = append(lignes, ligne("test", ns, "ns.test"), ligne("ns.test", aaaa, fmt.Sprintf("2001:db8::%d", i+1)))
+		lignes = append(lignes, ligne("ns.test", aaaa, fmt.Sprintf("2001:db8::%d", i+1)))
 	}
-	m.serveur("127.0.0.2", autorite(".", append(lignes[1:], lignes[0])...)) // l'IPv4 en dernier
+	m.serveur("127.0.0.2", autorite(".", append(lignes, ligne("ns.test", a, "127.0.0.3"))...)) // l'IPv4 en dernier
 	m.serveur("127.0.0.3", autorite("test", ligne("www.test", a, "192.0.2.10")))
 	var etapes []string
 	m.resolv.suivre = func(s string) { etapes = append(etapes, s) }

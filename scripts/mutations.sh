@@ -166,7 +166,7 @@ F=journal.go
 muter "journal pas tourné à la moitié" $F '>= duree/2 {' '>= duree {' $M
 muter "vieux fichier gardé" $F 'return os.Remove(j.chemin + ".1")' 'return nil' $M
 muter "vieux fichier effacé trop tôt" $F 'maintenant.Sub(premiere) >= duree {' 'maintenant.Sub(premiere) >= duree/2 {' $M
-muter "première ligne abîmée : gardée" $F 'if json.Unmarshal(texte, &l) != nil {' 'if json.Unmarshal(texte, &l) != nil && len(texte) < 5 {' $M
+muter "première ligne abîmée : gardée" $F 'return time.Time{}, true' 'return time.Time{}, false' $M
 muter "durée pas vérifiée" main.go 'o.journalJours < 1 || o.journalJours > 365' 'o.journalJours < 0' $M
 
 # ---------- V0.11 : les serveurs en IPv6 ----------
