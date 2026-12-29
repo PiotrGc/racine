@@ -86,7 +86,7 @@ func parUDP(ctx context.Context, serveur netip.AddrPort, m *message.Message, paq
 	if _, err := c.Write(paquet); err != nil {
 		return nil, err
 	}
-	tampon := make([]byte, 65535)
+	tampon := make([]byte, 4096) // plus que TailleUDP, qui est annoncée ; 64 Ko par requête feraient 32 Mo en pleine panne
 	for {
 		n, err := c.Read(tampon)
 		if err != nil {

@@ -40,7 +40,7 @@ wikipedia.org.           198.35.27.27    www.wikipedia.org. A → CNAME dyna.wik
 
 `-metriques 127.0.0.1:9153` sert `/metrics` pour Prometheus : `racine_questions_total{resultat=…}` (`cache`, `resolue`, `bloquee`, `reservee`, `echec`), `racine_recherche_seconds` (histogramme des recherches dehors), `racine_cache_entrees`, `racine_cache_octets`, `racine_liste_domaines`, `racine_liste_rechargements_total{resultat=…}`, `racine_journal_lignes_perdues_total`. Aucun nom de domaine n'y figure.
 
-`-journal racine.log` écrit une ligne JSON par question. Au-delà de `-journal-mo` (10 Mo), le fichier est renommé en `.1` et un neuf commence. **Aucune ligne ne reste plus de `-journal-jours` (7 jours)**, à une heure près : le journal tourne aussi à la moitié de cette durée, et `.1` est effacé quand sa plus vieille ligne l'atteint. Il reste donc toujours entre 3,5 et 7 jours. C'est un historique de navigation : droits `0600`, jamais dans le dépôt.
+`-journal racine.log` écrit une ligne JSON par question. Ce doit être un vrai fichier, pas `/dev/stdout`. Au-delà de `-journal-mo` (10 Mo), le fichier est renommé en `.1` et un neuf commence. **Aucune ligne ne reste plus de `-journal-jours` (7 jours)** : le journal tourne aussi à la moitié de cette durée, et `.1` est effacé quand sa plus vieille ligne l'atteint. Il reste donc toujours entre 3,5 et 7 jours. C'est un historique de navigation : droits `0600`, jamais dans le dépôt.
 
 ```json
 {"ts":"2026-12-25T12:00:00.123Z","client":"127.0.0.1","nom":"example.org.","type":"A","code":"NOERROR","resultat":"resolue","duree_ms":31.2,"reponses":2}
@@ -51,7 +51,7 @@ wikipedia.org.           198.35.27.27    www.wikipedia.org. A → CNAME dyna.wik
 L'image `ghcr.io/piotrgc/racine` ne contient que le binaire (moins de 15 Mo), sans droits (`65534:65534`) :
 
 ```sh
-docker run --rm ghcr.io/piotrgc/racine:v0.7.0 -trace example.org
+docker run --rm ghcr.io/piotrgc/racine:v0.11.0 -trace example.org
 ```
 
 Dans un conteneur, racine écoute sur l'IP privée du conteneur (`-reseau-prive`), jamais sur `0.0.0.0` : il lui faut une IP fixe dans le réseau du compose, et un port publié sur `127.0.0.1` seulement. Le système de fichiers peut être en lecture seule, sauf le dossier du journal.

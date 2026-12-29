@@ -131,7 +131,7 @@ muter "SOA oublié" $F 'negative.Autorites = []message.Enregistrement{e}' '_ = e
 
 # ---------- V0.5 : se défendre ----------
 partie=V0.5
-muter "glue hors zone crue" $F '&& serveur.Dans(z.nom) &&' '&& true &&' $M
+muter "glue hors zone crue" $F '|| !serveur.Dans(z.nom) {' '{' $M
 muter "autres noms acceptés dans la réponse" $F '|| !e.Nom.Egal(q.Nom):' '|| false:' $M
 muter "tous les serveurs sans adresse cherchés" $F 'z.sans[:min(len(z.sans), maxSans)]' 'z.sans' $M
 muter "serveurs introuvables recherchés encore" $F 'if e.introuvables[cle] {' 'if false {' $M
@@ -163,9 +163,16 @@ muter "échec compté résolu" $F 'Code: message.CodeEchec}, enEchec' 'Code: mes
 partie=V0.10
 M=.
 F=journal.go
-muter "journal pas tourné à la moitié" $F '>= duree/2 {' '>= duree {' $M
+muter "journal pas tourné à la moitié" $F 'depasse(j.chemin, duree/2)' 'depasse(j.chemin, duree)' $M
 muter "vieux fichier gardé" $F 'return os.Remove(j.chemin + ".1")' 'return nil' $M
-muter "vieux fichier effacé trop tôt" $F 'maintenant.Sub(premiere) >= duree {' 'maintenant.Sub(premiere) >= duree/2 {' $M
+muter "vieux fichier effacé trop tôt" $F 'j.chemin+".1", duree-controle)' 'j.chemin+".1", duree/2)' $M
+muter "ligne gardée jusqu'au contrôle suivant" $F 'duree-controle)' 'duree)' $M
+muter "ligne du futur gardée" $F '|| premiere.Sub(maintenant) > time.Hour' '' $M
+muter "ligne coupée pas terminée" $F "fin[0] != '\n' {" 'false {' $M
+muter "tube accepté comme journal" $F 'if !info.Mode().IsRegular() {' 'if false {' $M
+muter "fichier en panne jamais rouvert" $F 'j.f = nil // rouvert' '// rouvert' $M
+muter "recherches sans limite" internal/cache/cache.go 'if len(c.enCours) >= maxRecherches {' 'if false {' ./internal/cache/
+muter "cache bloqué par les recherches" internal/serveur/serveur.go 'maxEnCours   = 2048' 'maxEnCours   = 512' $M
 muter "première ligne abîmée : gardée" $F 'return time.Time{}, true' 'return time.Time{}, false' $M
 muter "durée pas vérifiée" main.go 'o.journalJours < 1 || o.journalJours > 365' 'o.journalJours < 0' $M
 
@@ -178,7 +185,8 @@ muter "IPv6 avant l'IPv4" $F 'return x.BitLen() - y.BitLen()' 'return y.BitLen()
 muter "glue IPv6 oubliée" $F 'ipv6 = append(ipv6, a)' '_ = append(ipv6, a)' $M
 muter "adresse IPv6 pas cherchée" $F '[]message.Type{message.TypeA, message.TypeAAAA}' '[]message.Type{message.TypeA}' $M
 muter "tout bloc IPv6 accepté" $F '!ipv6Publiques.Contains(a) ||' '' $M
-muter "Teredo accepté" $F 'netip.MustParsePrefix("2001::/32")' 'netip.MustParsePrefix("2001:0:1::/48")' $M
+muter "Teredo accepté" $F 'netip.MustParsePrefix("2001::/23")' 'netip.MustParsePrefix("2001:0:1::/48")' $M
+muter "seul Teredo refusé" $F 'netip.MustParsePrefix("2001::/23")' 'netip.MustParsePrefix("2001::/32")' $M
 muter "réseau de la machine oublié" $F 'return ok && reseau.Contains(a.AsSlice())' 'return ok && reseau == nil' $M
 muter "toute erreur prise pour une absence de route" $F 'op.Op == "dial" && op.Net == "udp"' 'op.Net == "udp"' $M
 

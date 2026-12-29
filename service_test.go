@@ -4,18 +4,22 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/PiotrGc/racine/internal/blocage"
 	"github.com/PiotrGc/racine/internal/cache"
+	"github.com/PiotrGc/racine/internal/echange"
 	"github.com/PiotrGc/racine/internal/fauxdns"
 	"github.com/PiotrGc/racine/internal/message"
+	"github.com/PiotrGc/racine/internal/serveur"
 )
 
 var client = netip.MustParseAddr("127.0.0.1")
@@ -89,6 +93,42 @@ func TestDeuxiemeDemande(t *testing.T) {
 	if sortis != 1 {
 		t.Errorf("%d questions sorties, attendu 1", sortis)
 	}
+}
+
+// TestPanneDeReseau : plus de noms sans réponse que de recherches permises. Ce qui est en cache répond encore, tout de
+// suite. Le refus des recherches en trop est vérifié dans internal/cache.
+func TestPanneDeReseau(t *testing.T) {
+	s := &service{cache: cache.Nouveau(1<<20, time.Now), compteurs: nouveauxCompteurs(), amont: func(ctx context.Context, q message.Question) (*message.Message, error) {
+		if q.Nom.Egal(fauxdns.Nom("connu.org")) {
+			return &message.Message{Reponses: []message.Enregistrement{fauxdns.Ligne("connu.org", message.TypeA, 300, "192.0.2.1")}}, nil
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	srv, err := serveur.Ouvrir("127.0.0.1:0", s.repondre)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Servir(t.Context())
+	poser := func(nom string) (*message.Message, error) {
+		ctx, annuler := context.WithTimeout(t.Context(), 2*time.Second)
+		defer annuler()
+		return echange.Demander(ctx, srv.Adresse(), fauxdns.Question(nom, message.TypeA), true)
+	}
+	if _, err := poser("connu.org"); err != nil {
+		t.Fatal(err)
+	}
+	var tous sync.WaitGroup
+	for i := range 700 {
+		tous.Go(func() { poser(fmt.Sprintf("n%d.org", i)) })
+		if i%20 == 0 {
+			time.Sleep(5 * time.Millisecond) // sinon le noyau jette une partie de la rafale
+		}
+	}
+	if r, err := poser("connu.org"); err != nil || len(r.Reponses) != 1 {
+		t.Errorf("nom en cache pendant la panne : %v, %v", r, err)
+	}
+	tous.Wait()
 }
 
 func TestBlocage(t *testing.T) {

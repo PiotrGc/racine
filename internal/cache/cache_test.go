@@ -126,6 +126,46 @@ func TestPlein(t *testing.T) {
 	}
 }
 
+// TestTropDeRecherches : la recherche de trop échoue tout de suite, sans être gardée. Une réponse connue, ou une recherche
+// déjà lancée, ne compte pas.
+func TestTropDeRecherches(t *testing.T) {
+	c := Nouveau(1<<20, time.Now)
+	lancees, continuer := make(chan struct{}), make(chan struct{})
+	bloquer := func(context.Context, message.Question) (*message.Message, error) {
+		lancees <- struct{}{}
+		<-continuer
+		return &message.Message{Reponses: []message.Enregistrement{fauxdns.Ligne("a.test", message.TypeA, 60, "192.0.2.1")}}, nil
+	}
+	toutDeSuite := func(context.Context, message.Question) (*message.Message, error) {
+		return &message.Message{Reponses: []message.Enregistrement{fauxdns.Ligne("a.test", message.TypeA, 60, "192.0.2.1")}}, nil
+	}
+	connu := fauxdns.Question("connu.test", message.TypeA)
+	c.Obtenir(t.Context(), connu, toutDeSuite)
+	var tous sync.WaitGroup
+	for i := range maxRecherches {
+		tous.Go(func() { c.Obtenir(t.Context(), fauxdns.Question(fmt.Sprintf("n%d.test", i), message.TypeA), bloquer) })
+		<-lancees
+	}
+	deTrop := fauxdns.Question("trop.test", message.TypeA)
+	if _, _, err := c.Obtenir(t.Context(), deTrop, toutDeSuite); !errors.Is(err, errPlein) {
+		t.Errorf("recherche de trop : %v", err)
+	}
+	if _, duCache, err := c.Obtenir(t.Context(), connu, toutDeSuite); !duCache || err != nil {
+		t.Errorf("réponse connue : %v, %v", duCache, err)
+	}
+	tous.Go(func() {
+		if _, _, err := c.Obtenir(t.Context(), fauxdns.Question("n0.test", message.TypeA), toutDeSuite); err != nil {
+			t.Errorf("recherche déjà lancée : %v", err)
+		}
+	})
+	time.Sleep(10 * time.Millisecond)
+	close(continuer)
+	tous.Wait()
+	if _, duCache, err := c.Obtenir(t.Context(), deTrop, toutDeSuite); duCache || err != nil {
+		t.Errorf("après coup, le nom refusé doit être cherché : %v, %v", duCache, err)
+	}
+}
+
 // TestDemandesGroupees : vingt demandes en même temps, une seule recherche. Le premier client part avant la réponse.
 func TestDemandesGroupees(t *testing.T) {
 	c := Nouveau(1<<20, time.Now)

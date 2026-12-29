@@ -211,11 +211,12 @@ func sansRoute(err error) bool {
 	return errors.As(err, &op) && op.Op == "dial" && op.Net == "udp"
 }
 
-// nonPubliques : ce que netip.Addr ne sait pas reconnaître seul. En IPv6 : Teredo et 6to4, qui cachent une adresse IPv4
-// (donc peut-être une privée), et les deux blocs de documentation.
+// nonPubliques : ce que netip.Addr ne sait pas reconnaître seul. En IPv6 : 2001::/23, réservé à des
+// protocoles, dont Teredo, et 6to4, qui cachent tous deux une adresse IPv4 (donc peut-être une privée), et les deux blocs
+// de documentation.
 var nonPubliques = []netip.Prefix{netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("2001::/32"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("3fff::/20")}
+	netip.MustParsePrefix("2001::/23"), netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001:db8::/32"), netip.MustParsePrefix("3fff::/20")}
 
 // ipv6Publiques : le seul bloc IPv6 distribué sur Internet. Tout le reste est refusé : local, privé (fc00::/7), ou une
 // adresse IPv4 déguisée (::ffff:192.168.1.1, 64:ff9b::/96).
@@ -232,6 +233,8 @@ func publique(a netip.Addr) bool {
 }
 
 // voisine dit si une adresse est dans un des réseaux de cette machine. Dans le doute, oui.
+// shortcut : dans un conteneur, seuls ses propres réseaux sont vus, pas celui de la box ; à revoir si le conteneur reçoit un
+// jour une route IPv6.
 func voisine(a netip.Addr) bool {
 	miennes, err := net.InterfaceAddrs()
 	return err != nil || slices.ContainsFunc(miennes, func(m net.Addr) bool {

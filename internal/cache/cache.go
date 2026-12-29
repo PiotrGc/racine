@@ -10,6 +10,7 @@ package cache
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -22,7 +23,11 @@ const (
 	dureeEchec       = 5 * time.Second // un SERVFAIL (RFC 9520 § 3.2 : de 1 seconde à 5 minutes)
 	coutFixe         = 200             // estimation, en octets, de ce que Go ajoute autour d'une entrée
 	dureeRecherche   = 12 * time.Second
+	maxRecherches    = 512 // en même temps ; au-delà, échec immédiat (voir Obtenir)
 )
+
+// errPlein n'est pas gardée dans le cache : le nom a droit à un nouvel essai tout de suite.
+var errPlein = errors.New("trop de recherches en cours")
 
 // Chercher trouve une réponse quand le cache ne l'a pas.
 type Chercher func(ctx context.Context, q message.Question) (*message.Message, error)
@@ -64,6 +69,9 @@ func Nouveau(maxOctets int, horloge func() time.Time) *Cache {
 }
 
 // Obtenir rend la réponse gardée, ou la cherche et la garde. duCache dit si rien n'est sorti pour cette demande.
+//
+// Pendant une panne de réseau, chaque recherche dure jusqu'à dureeRecherche et elles s'accumulent. Les refuser au-delà de
+// maxRecherches laisse passer ce qui n'a pas besoin du réseau : le cache, les domaines bloqués, les noms locaux.
 func (c *Cache) Obtenir(ctx context.Context, q message.Question, chercher Chercher) (r *message.Message, duCache bool, err error) {
 	k := cle{q.Nom.Cle(), q.Type}
 	c.mu.Lock()
@@ -73,6 +81,10 @@ func (c *Cache) Obtenir(ctx context.Context, q message.Question, chercher Cherch
 	}
 	enCours, dejaLancee := c.enCours[k]
 	if !dejaLancee {
+		if len(c.enCours) >= maxRecherches {
+			c.mu.Unlock()
+			return nil, false, errPlein
+		}
 		enCours = &recherche{finie: make(chan struct{})}
 		c.enCours[k] = enCours
 		// La recherche ne dépend pas du premier client : s'il s'en va, les autres attendent toujours la réponse.

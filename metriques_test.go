@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,6 +166,85 @@ func TestJournalVieillit(t *testing.T) {
 	}
 	if j.perdues.Load() != 0 {
 		t.Errorf("%d lignes perdues", j.perdues.Load())
+	}
+}
+
+// TestJournalAgeExact : le contrôle passe toutes les dix minutes, jamais pile à la limite. Aucune ligne ne la dépasse, même
+// juste avant le contrôle suivant.
+func TestJournalAgeExact(t *testing.T) {
+	const duree = 24 * time.Hour
+	chemin := filepath.Join(t.TempDir(), "racine.log")
+	j, err := ouvrirJournal(chemin, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	debut := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	j.ecrire(ligneJournal{Heure: debut.Format(time.RFC3339), Nom: "vieille."})
+	for passage := debut.Add(3 * time.Minute); passage.Before(debut.Add(duree)); passage = passage.Add(controle) {
+		if err := j.vieillir(passage, duree); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(chemin + ".1"); err == nil {
+		t.Error("la ligne atteint la limite avant le contrôle suivant")
+	}
+}
+
+// TestJournalHorlogeFausse : l'heure du PC était en avance d'un an. Une fois corrigée, ces lignes ne restent pas un an de
+// plus. Une petite avance, elle, n'efface rien.
+func TestJournalHorlogeFausse(t *testing.T) {
+	maintenant := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for avance, restent := range map[time.Duration]int{365 * 24 * time.Hour: 0, 30 * time.Minute: 1} {
+		chemin := filepath.Join(t.TempDir(), "racine.log")
+		j, err := ouvrirJournal(chemin, 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.ecrire(ligneJournal{Heure: maintenant.Add(avance).Format(time.RFC3339), Nom: "futur."})
+		if err := j.vieillir(maintenant, 7*24*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(chemin + ".1"); err == nil || len(lignes(t, chemin)) != restent {
+			t.Errorf("avance de %v : %d lignes, attendu %d", avance, len(lignes(t, chemin)), restent)
+		}
+	}
+}
+
+// TestJournalPasUnFichier : un tube est refusé au démarrage. L'y lire bloquerait tout le service.
+func TestJournalPasUnFichier(t *testing.T) {
+	lecture, ecriture, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lecture.Close()
+	defer ecriture.Close()
+	if _, err := ouvrirJournal(fmt.Sprintf("/proc/self/fd/%d", ecriture.Fd()), 1<<20); err == nil {
+		t.Error("tube accepté")
+	}
+}
+
+// TestJournalLigneCoupee : une panne a coupé la dernière ligne. La suivante reste entière, au redémarrage comme après une
+// écriture ratée.
+func TestJournalLigneCoupee(t *testing.T) {
+	chemin := filepath.Join(t.TempDir(), "racine.log")
+	os.WriteFile(chemin, []byte(`{"nom":"un."}`+"\n"+`{"nom":"cou`), 0o600)
+	j, err := ouvrirJournal(chemin, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.ecrire(ligneJournal{Nom: "deux."})
+	j.f.Close() // le disque lâche : cette ligne est perdue, pas la suivante
+	j.ecrire(ligneJournal{Nom: "perdue."})
+	j.ecrire(ligneJournal{Nom: "trois."})
+	contenu, _ := os.ReadFile(chemin)
+	morceaux := strings.Split(string(contenu), "\n")
+	if len(morceaux) != 5 || !strings.Contains(morceaux[2], `"deux."`) || !strings.Contains(morceaux[3], `"trois."`) || j.perdues.Load() != 1 {
+		t.Errorf("%d perdues :\n%s", j.perdues.Load(), contenu)
+	}
+	for _, m := range []string{morceaux[2], morceaux[3]} {
+		if !json.Valid([]byte(m)) {
+			t.Errorf("ligne abîmée : %s", m)
+		}
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	maxEnCours   = 512              // questions UDP traitées en même temps ; au-delà, elles attendent dans le noyau
+	maxEnCours   = 2048             // questions UDP traitées en même temps ; plus que cache.maxRecherches, exprès
 	maxTCP       = 64               // connexions TCP ouvertes en même temps
 	attenteTCP   = 10 * time.Second // pour recevoir une question entière, ou accepter une réponse
 	dureeMaximum = 12 * time.Second // pour répondre à une question, quoi qu'il arrive

@@ -411,7 +411,8 @@ func TestAdressesLocales(t *testing.T) {
 	for texte, attendu := range map[string]bool{"198.41.0.4": true, "127.0.0.1": false, "192.168.1.1": false, "10.0.0.1": false,
 		"172.17.0.1": false, "169.254.169.254": false, "100.100.100.100": false, "0.0.0.0": false, "0.1.2.3": false, "224.0.0.1": false, "255.255.255.255": false,
 		"2606:4700:4700::1111": true, "::1": false, "fe80::1": false, "fd00::1": false, "ff02::1": false, "::ffff:192.168.1.1": false,
-		"64:ff9b::c0a8:101": false, "2002:c0a8:101::1": false, "2001::1": false, "2001:db8::1": false, "3fff::1": false} {
+		"64:ff9b::c0a8:101": false, "2002:c0a8:101::1": false, "2002:7f00:1::": false, "2001::1": false, "2001:20::1": false, "2001:200::1": true, "::": false, "::7f00:1": false,
+		"::ffff:127.0.0.1": false, "::ffff:8.8.8.8": false, "64:ff9b::7f00:1": false, "64:ff9b:1::1": false, "fec0::1": false, "fdff::1": false, "febf::1": false, "2606:4700::1%eth0": false, "2001:db8::1": false, "3fff::1": false} {
 		if publique(netip.MustParseAddr(texte)) != attendu {
 			t.Errorf("%s : attendu publique = %v", texte, attendu)
 		}
