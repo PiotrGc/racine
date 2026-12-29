@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/PiotrGc/racine/internal/echange"
@@ -62,6 +63,9 @@ func Ouvrir(adresse string, repondre Repondre) (*Serveur, error) {
 	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(tcp.Addr().(*net.TCPAddr).AddrPort()))
 	if err != nil {
 		tcp.Close()
+		if a.Port() == 0 && errors.Is(err, syscall.EADDRINUSE) {
+			return Ouvrir(adresse, repondre) // le port choisi en TCP était pris en UDP : en demander un autre
+		}
 		return nil, err
 	}
 	return &Serveur{udp, tcp, repondre}, nil

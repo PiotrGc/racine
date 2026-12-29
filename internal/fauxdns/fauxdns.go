@@ -3,9 +3,11 @@
 package fauxdns
 
 import (
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/PiotrGc/racine/internal/echange"
@@ -25,6 +27,10 @@ func Lancer(t testing.TB, adresse string, repondre Repondre) netip.AddrPort {
 	reelle := tcp.Addr().(*net.TCPAddr).AddrPort()
 	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(reelle))
 	if err != nil {
+		tcp.Close()
+		if strings.HasSuffix(adresse, ":0") && errors.Is(err, syscall.EADDRINUSE) {
+			return Lancer(t, adresse, repondre) // le port choisi en TCP était pris en UDP : en demander un autre
+		}
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tcp.Close(); udp.Close() })
