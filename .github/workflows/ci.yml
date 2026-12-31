@@ -30,6 +30,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - run: bash scripts/test-liste.sh
+      - run: bash scripts/test-chiffres.sh
 
   securite:
     runs-on: ubuntu-24.04
