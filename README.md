@@ -9,7 +9,7 @@ Tout est écrit avec la bibliothèque standard, sans aucun paquet DNS : lecture 
 ## Comment ça marche
 
 ```mermaid
-flowchart LR
+flowchart TD
     PC[Mon PC] -->|question| L{Dans la liste<br>de blocage ?}
     L -->|oui| B[« ce nom n'existe pas »]
     L -->|non| C{Dans le cache ?}
